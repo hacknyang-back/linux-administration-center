@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# runtime data never lives in the repo (default: ~/.local/share/lac)
+data/
+*.db
+*.sqlite
+.env
+secrets*
+*.key
+*.pem
+screenshots/tmp/
+node_modules/
