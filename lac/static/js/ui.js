@@ -12,7 +12,6 @@ export function h(tag, props, ...children) {
     if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'class') el.className += ' ' + v;
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
-    else if (k === 'html') el.innerHTML = v;
     else if (k in el && !['list', 'form', 'type'].includes(k)) el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
@@ -124,7 +123,9 @@ export const fmt = {
   pct(n) { return n === null || n === undefined ? '—' : `${Number(n).toFixed(1)}%`; },
   dur(s) { s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
     return d ? `${d}${t('u.d')} ${hh}${t('u.h')}` : hh ? `${hh}${t('u.h')} ${m}${t('u.m')}` : `${m}${t('u.m')} ${s % 60}${t('u.s')}`; },
-  time(ts) { return ts ? new Date(ts * 1000).toLocaleString() : '—'; },
+  time(ts) {   // local time like `ls -l --time-style=long-iso`: short, one line, same in ko/en
+    if (!ts) return '—'; const d = new Date(ts * 1000), p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; },
   ms(n) { return n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`; },
 };
 
@@ -211,9 +212,9 @@ export function tabs(items, onChange, initial) {
 
 // ---------------------------------------------------------------- data table
 // columns: [{key, label, sort:true|fn, render:(row)=>Node|string, num, width, cls}]
-export function dataTable({ columns, rows = [], key = 'id', selectable = false, onRow, search = true, searchKeys, filters = [],
+export function dataTable({ columns, rows, key = 'id', selectable = false, onRow, search = true, searchKeys, filters = [],
   toolbar = [], empty, pageSize = 300, initialSort, selActions, rowClass }) {
-  const state = { q: '', sort: initialSort || null, dir: 1, sel: new Set(), rows, filter: {}, limit: pageSize };
+  const state = { q: '', sort: initialSort || null, dir: 1, sel: new Set(), rows: rows || [], filter: {}, limit: pageSize, pending: rows === undefined };  // pending: built before its data arrived — show loading, not "no items"
   const root = h('div');
   const body = h('tbody');
   const head = h('thead');
@@ -266,7 +267,7 @@ export function dataTable({ columns, rows = [], key = 'id', selectable = false, 
           onchange: e => { e.target.checked ? state.sel.add(row[key]) : state.sel.delete(row[key]); render(); } })) : null,
         columns.map(c => h('td', { class: [c.num ? 'num' : '', c.cls || ''].join(' ') }, c.render ? c.render(row) : (row[c.key] ?? ''))));
       return tr;
-    }) : h('tr', h('td', { colSpan: columns.length + (selectable ? 1 : 0) }, h('div.empty', icon('search'), empty || t('no_items')))));
+    }) : h('tr', h('td', { colSpan: columns.length + (selectable ? 1 : 0) }, state.pending ? h('div.loading', h('span.spinner')) : h('div.empty', icon('search'), empty || t('no_items')))));
     all.checked = v.length > 0 && v.every(x => state.sel.has(x[key]));
     clear(foot, h('span', t('showing_n', { n: shown.length, total: v.length })),
       v.length > shown.length ? h('button.btn.sm', { onclick: () => { state.limit += pageSize; render(); } }, t('show_more')) : h('span'));
@@ -278,7 +279,7 @@ export function dataTable({ columns, rows = [], key = 'id', selectable = false, 
   render();
   return {
     el: root,
-    setRows(r) { state.rows = r; const keys = new Set(r.map(x => x[key])); state.sel = new Set([...state.sel].filter(k => keys.has(k))); render(); },
+    setRows(r) { state.rows = r; state.pending = false; const keys = new Set(r.map(x => x[key])); state.sel = new Set([...state.sel].filter(k => keys.has(k))); render(); },
     selected: () => state.rows.filter(x => state.sel.has(x[key])),
     clearSelection() { state.sel.clear(); render(); },
     setQuery(q) { searchInput.value = q; state.q = q.toLowerCase(); render(); },
@@ -297,8 +298,13 @@ export function bar(pct, extra = '') {
 }
 export function sourceLine(cmds) {
   if (!cmds || !cmds.length) return null;
-  return h('div.source', icon('terminal', 'sm'), t('data_source') + ':', cmds.slice(0, 8).map(c => h('code', { title: t('copy'), onclick: () => copyText(c.replace(/^\[api\] /, '')) }, c)),
-    cmds.length > 8 ? h('span', `+${cmds.length - 8}`) : null);
+  const chip = c => h('code', { title: t('copy'), onclick: () => copyText(c.replace(/^\[api\] /, '')) }, c);
+  const el = h('div.source', icon('terminal', 'sm'), t('data_source') + ':', cmds.slice(0, 4).map(chip));
+  if (cmds.length > 4) {   // every command stays one click away; the page is not buried under them
+    const more = h('button.linkish', { onclick: () => { more.replaceWith(...cmds.slice(4).map(chip)); } }, t('source_more', { n: cmds.length - 4 }));
+    el.append(more);
+  }
+  return el;
 }
 export function card(title, body, { actions, iconName, flush = false, cls = '' } = {}) {
   return h('div.card', { class: cls }, title ? h('div.card-head', h('h3', iconName ? icon(iconName, 'sm') : null, title), actions ? h('div.actions', actions) : null) : null,

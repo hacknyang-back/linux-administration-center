@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT))
 @pytest.fixture
 def tmp_data(tmp_path, monkeypatch):
     monkeypatch.setenv("LAC_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("LAC_CONFIG", str(tmp_path / "config.json"))   # never the user's real ~/.config/lac/config.json
     return tmp_path
 
 

@@ -19,7 +19,7 @@ export async function render(root, ctx) {
     { key: 'target', label: t('target'), render: r => h('span.mono.small', r.target) },
     { key: 'status', label: t('status'), sort: true, render: r => statusBadge(r.status) },
     { key: 'verified', label: t('aud.verified'), render: r => r.verified ? h('span.badge.ok', icon('check', 'sm')) : (r.checks || []).length ? h('span.badge.err', icon('x', 'sm')) : '—' },
-    { key: 'privileged', label: 'root', render: r => r.privileged ? h('span.badge.warn', 'helper') : '' },
+    { key: 'privileged', label: 'root', render: r => r.privileged ? h('span.badge.warn', r.target && r.target !== 'local' ? 'sudo (--become)' : 'helper') : '' },
     { key: 'actor', label: t('aud.actor'), sort: true, render: r => h('span.small', r.actor, h('span.muted', ` · ${r.source}`)) },
     { key: 'duration_ms', label: t('aud.duration'), num: true, render: r => h('span.tiny.muted', fmt.ms(r.duration_ms || 0)) }],
     onRow: r => show(r) });

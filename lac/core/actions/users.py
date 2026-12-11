@@ -6,6 +6,7 @@ from .. import validators as V
 from ..models import MASK
 from ..queries import accounts as Q
 from ..registry import Action, Check, Guard, Param, Step, T, register
+from ..remote import ansible_step, command_step, secret_file
 from .common import check_contains, check_rc, csv_names
 
 
@@ -48,7 +49,7 @@ def _uid(v, ctx):
 
 def _home(v, ctx):
     v = V.abs_path(v, "home")
-    if policy.hard_denied(v) or v in ("/", "/etc", "/usr", "/bin", "/root"):
+    if policy.hard_denied(v, ctx.executor) or v in ("/", "/etc", "/usr", "/bin", "/root"):
         raise V.ValidationError("home", "not allowed as a home directory")
     return v
 
@@ -91,6 +92,26 @@ def _create_plan(a, ctx):
     return steps
 
 
+def _remote_chpasswd(a, ctx):
+    """chpasswd on the target reads 'user:password' from a 0600 file (remote.secret_file) — never argv / Ansible args."""
+    send, cleanup, path = secret_file(ctx, a, f"{a['username']}:{a['password']}\n", "chpasswd")
+    return send + [command_step(ctx, ["sh", "-c", 'chpasswd < "$0"', path], become=True)] + cleanup
+
+
+def _remote_pw_undo(a, ctx):
+    return secret_file(ctx, a, "", "chpasswd")[1] if getattr(ctx.executor, "remote", False) and a.get("password") else []
+
+
+def _remote_create(a, ctx):
+    m = {"name": a["username"], "state": "present", "create_home": a["create_home"], "system": a["system"]}
+    for k, key in (("home", "home"), ("shell", "shell"), ("uid", "uid"), ("comment", "comment"), ("primary_group", "group")):
+        if a[k] not in (None, ""):
+            m[key] = a[k]
+    if a["groups"]:
+        m["groups"] = a["groups"]
+    return [ansible_step(ctx, "ansible.builtin.user", m, become=True)] + (_remote_chpasswd(a, ctx) if a["password"] else [])
+
+
 def _create_verify(a, ctx):
     u = a["username"]
     checks = [check_contains(T("Account exists in passwd database", "passwd 데이터베이스에 계정 존재"),
@@ -129,7 +150,7 @@ register(Action(
             Param("primary_group", validate=_group_exists, label=T("Primary group (new group if empty)", "기본 그룹 (비우면 같은 이름 새 그룹)")),
             Param("groups", kind="list", default=[], validate=_groups, label=T("Supplementary groups", "보조 그룹")),
             Param("system", kind="bool", default=False, label=T("System account", "시스템 계정"))],
-    plan=_create_plan, verify=_create_verify,
+    plan=_create_plan, verify=_create_verify, remote=lambda a, ctx: _remote_create(a, ctx), undo=_remote_pw_undo,
     guards=lambda a, ctx: _priv_group_guards(a["groups"], ctx, a["username"]),
 ))
 
@@ -157,6 +178,25 @@ def _modify_plan(a, ctx):
     if len(argv) == 1:
         return []
     return [Step(argv + ["--", a["username"]], note=T("Modify account", "계정 수정"))]
+
+
+def _remote_modify(a, ctx):
+    """Same diff as the local usermod plan, sent as ansible.builtin.user arguments."""
+    steps = _modify_plan(a, ctx)
+    if not steps:
+        return []
+    argv = steps[0].argv
+    flags = {"-c": "comment", "-s": "shell", "-d": "home", "-u": "uid", "-g": "group", "-G": "groups"}
+    m = {"name": a["username"], "state": "present"}
+    for i, x in enumerate(argv):
+        if x in flags:
+            v = argv[i + 1]
+            m[flags[x]] = (v.split(",") if v else []) if x == "-G" else (int(v) if x == "-u" else v)
+    if "groups" in m:
+        m["append"] = False     # -G replaces the supplementary list, like usermod -G
+    if "home" in m:
+        m["move_home"] = "-m" in argv
+    return [ansible_step(ctx, "ansible.builtin.user", m, become=True)]
 
 
 def _supp(ctx, user):
@@ -212,7 +252,7 @@ register(Action(
             Param("primary_group", validate=_group_exists),
             Param("groups", kind="list", validate=_groups,
                   help=T("Full list of supplementary groups (replaces current)", "보조 그룹 전체 목록 (현재 목록을 대체)"))],
-    plan=_modify_plan, verify=_modify_verify, guards=_modify_guards,
+    plan=_modify_plan, verify=_modify_verify, guards=_modify_guards, remote=lambda a, ctx: _remote_modify(a, ctx),
     precheck=lambda a, ctx: None if _modify_plan(a, ctx) else T("Nothing to change.", "변경할 내용이 없습니다."),
 ))
 
@@ -227,6 +267,7 @@ register(Action(
             Param("password", kind="secret", required=True)],
     plan=lambda a, ctx: [Step(["chpasswd"], stdin=f"{a['username']}:{a['password']}\n",
                               stdin_display=f"{a['username']}:{MASK}")],
+    remote=_remote_chpasswd, undo=_remote_pw_undo,
     verify=lambda a, ctx: [Check(T("Password status is P (usable password)", "비밀번호 상태 P (사용 가능)"),
                                  ["passwd", "-S", a["username"]],
                                  lambda r: r.returncode == 0 and r.stdout.split()[1:2] in (["P"], ["L"]), privileged=True)],
@@ -245,6 +286,8 @@ for _verb, _flag, _code, _title in (("lock", "-L", "L", T("Lock user", "사용�
                   f"usermod {_flag} 는 shadow 비밀번호 필드 앞의 '!' 를 {'추가' if _verb == 'lock' else '제거'}합니다."),
         params=[Param("username", required=True, validate=_existing_user)],
         plan=(lambda flag: lambda a, ctx: [Step(["usermod", flag, "--", a["username"]])])(_flag),
+        remote=(lambda lock: lambda a, ctx: [ansible_step(ctx, "ansible.builtin.user",
+                                                          {"name": a["username"], "password_lock": lock}, become=True)])(_verb == "lock"),
         verify=(lambda code: lambda a, ctx: [check_regex_status(a["username"], code)])(_code),
         guards=lambda a, ctx: policy.account_guards(a["username"], ctx, T("Login may become impossible.", "로그인이 불가능해질 수 있습니다.")),
     ))
@@ -275,6 +318,8 @@ register(Action(
             Param("remove_home", kind="bool", default=False)],
     plan=lambda a, ctx: [Step(["userdel"] + (["-r"] if a["remove_home"] else []) + ["--", a["username"]],
                               ok_codes=(0, 12) if a["remove_home"] else (0,))],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.user", {"name": a["username"], "state": "absent",
+                                                                      "remove": a["remove_home"]}, become=True)],
     verify=lambda a, ctx: [check_rc(T("Account no longer resolves", "계정이 더 이상 조회되지 않음"),
                                     ["getent", "passwd", a["username"]], ok=False)],
     guards=_delete_guards,
@@ -288,4 +333,96 @@ register(Action(
     summary=T("passwd -S -a reads /etc/shadow (root only) to show P/L/NP status.",
               "passwd -S -a 는 /etc/shadow(root 전용)를 읽어 P/L/NP 상태를 보여줍니다."),
     params=[], plan=lambda a, ctx: [Step(["passwd", "-S", "-a"])],
+))
+
+
+# ------------------------------------------------------------------ password aging (chage)
+def _days(field, lo):
+    def f(v, ctx):
+        if v in ("", None):
+            return None
+        return V.int_range(v, lo, 99999, field)
+    return f
+
+
+def _expire(v, ctx):
+    import re as _re
+    v = str(v or "").strip()
+    if v in ("", "-1", "never"):
+        return v and "-1"
+    if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        raise V.ValidationError("expire", "YYYY-MM-DD, or -1 for never")
+    return v
+
+
+CHAGE_FLAGS = (("max_days", "-M"), ("min_days", "-m"), ("warn_days", "-W"), ("inactive_days", "-I"), ("expire", "-E"))
+
+
+def _chage_argv(a):
+    argv = ["chage"]
+    for k, flag in CHAGE_FLAGS:
+        if a.get(k) not in (None, ""):
+            argv += [flag, str(a[k])]
+    return argv + ["--", a["username"]]
+
+
+def shadow_aging(line: str) -> dict:
+    """shadow(5) fields 4-8 → {"min_days", "max_days", "warn_days", "inactive_days", "expire"} as strings ("" = not set)."""
+    import datetime
+    f = (line.strip().split(":") + [""] * 9)[:9]
+    exp = f[7]
+    if exp:
+        exp = (datetime.date(1970, 1, 1) + datetime.timedelta(days=int(exp))).isoformat()
+    return {"min_days": f[3], "max_days": f[4], "warn_days": f[5], "inactive_days": f[6], "expire": exp}
+
+
+def _chage_check(a, ctx):
+    def ok(r):
+        got = shadow_aging(r.stdout)
+        for k, _ in CHAGE_FLAGS:
+            want = a.get(k)
+            if want in (None, ""):
+                continue
+            if k == "expire" and str(want) == "-1":
+                if got["expire"]:
+                    return False
+            elif k in ("max_days", "inactive_days") and str(want) == "-1":
+                if got[k] not in ("", "-1", "99999"):
+                    return False
+            elif got[k] != str(want):
+                return False
+        return True
+    return [Check(T("getent shadow: aging fields as requested", "getent shadow: 만료 정책 필드가 요청대로"),
+                  ["getent", "shadow", a["username"]], ok, privileged=True)]
+
+
+def _chage_guards(a, ctx):
+    if all(a.get(k) in (None, "") for k, _ in CHAGE_FLAGS):
+        raise V.ValidationError("max_days", "set at least one field")
+    g = policy.account_guards(a["username"], ctx, T("Its password policy changes.", "비밀번호 정책이 바뀝니다."))
+    if a.get("expire") not in (None, "", "-1"):
+        import datetime
+        if a["expire"] <= datetime.date.today().isoformat():
+            g.append(Guard("confirm", T(f"The account expires on {a['expire']} (today or earlier): logins stop at once.",
+                                        f"계정 만료일 {a['expire']} (오늘 이전): 즉시 로그인할 수 없게 됩니다.")))
+    return g
+
+
+register(Action(
+    id="user.chage", area="users", title=T("Password aging (chage)", "비밀번호 만료 정책 (chage)"), risk="medium", privileged=True,
+    commands=["chage", "getent"],
+    summary=T("chage -M max -m min -W warn -I inactive -E YYYY-MM-DD USER sets the aging fields of /etc/shadow "
+              "(chage -l USER shows them). -E -1 removes the account expiry.",
+              "chage -M 최대 -m 최소 -W 경고 -I 비활성 -E YYYY-MM-DD 사용자 는 /etc/shadow 의 만료 필드를 정합니다 "
+              "(chage -l 사용자 로 확인). -E -1 은 계정 만료를 없앱니다."),
+    params=[Param("username", required=True, validate=_existing_user),
+            Param("max_days", kind="int", default=None, validate=_days("max_days", -1)),
+            Param("min_days", kind="int", default=None, validate=_days("min_days", 0)),
+            Param("warn_days", kind="int", default=None, validate=_days("warn_days", 0)),
+            Param("inactive_days", kind="int", default=None, validate=_days("inactive_days", -1)),
+            Param("expire", default="", validate=_expire)],
+    plan=lambda a, ctx: [Step(_chage_argv(a))],
+    remote=lambda a, ctx: [command_step(ctx, _chage_argv(a), become=True)],
+    verify=_chage_check, guards=_chage_guards,
+    cli=lambda a: ["sudo " + " ".join(_chage_argv(a)), f"sudo chage -l {a['username']}"],
 ))

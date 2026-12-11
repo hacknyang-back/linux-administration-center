@@ -1,11 +1,13 @@
 """Compression actions: real CLI where safe, internal API where a CLI would leak the password."""
 from __future__ import annotations
 
+import json
 import os
 import shlex
 
 from .. import archive_api as A
 from .. import validators as V
+from ..remote import ansible_step, command_step
 from ..registry import Action, Check, Guard, Param, Step, T, register
 from .common import exists_check
 
@@ -40,9 +42,47 @@ def _dest_dir(v, ctx):
 
 def _archive_name(v, ctx):
     v = str(v).strip()
-    if not v or "/" in v or v in (".", "..") or v.startswith("-") or len(v) > 200 or "\x00" in v:
+    if not v or "/" in v or v in (".", "..") or v.startswith("-") or len(v) > 200 or any(ord(c) < 32 or c == "\x7f" for c in v):
         raise V.ValidationError("name", "invalid file name")
     return v
+
+
+# Remote targets: plain zip / tar formats only (a password would have to travel in Ansible arguments); the archive is
+# read ON the target by this fixed program (path as argv) so the zip-slip guard and checks see the target's file.
+REMOTE_FORMATS = ("zip", "tar", "tar.gz", "tar.bz2", "tar.xz")
+LIST_PY = r'''import json,sys,tarfile,zipfile
+p=sys.argv[1];r=[]
+if zipfile.is_zipfile(p):
+  for i in zipfile.ZipFile(p).infolist():r.append({"name":i.filename,"size":i.file_size,"compressed":i.compress_size,"dir":i.is_dir(),"encrypted":bool(i.flag_bits&1),"method":"AES" if i.compress_type==99 else ("ZipCrypto" if i.flag_bits&1 else "")})
+else:
+  with tarfile.open(p) as t:
+    for m in t.getmembers():r.append({"name":m.name,"size":m.size,"dir":m.isdir(),"encrypted":False,"method":"symlink" if m.issym() else ""})
+print(json.dumps(r))'''
+
+
+ENC_REMOTE = "this archive is encrypted; extracting it needs the password, which LAC does not send to a remote server"
+
+
+def _remote(ctx) -> bool:
+    return getattr(ctx.executor, "remote", False)
+
+
+def members(ex, path: str, password=None) -> list[dict]:
+    """Archive listing from the machine that holds it (local library, or LIST_PY over SSH)."""
+    if not getattr(ex, "remote", False):
+        return A.list_members(path, password)
+    if A.detect(path) not in REMOTE_FORMATS:
+        raise V.ValidationError("archive", "on a remote server only zip and tar archives are supported")
+    r = ex.run(["python3", "-c", LIST_PY, path], timeout=300)
+    if r.returncode:
+        raise V.ValidationError("archive", f"cannot read archive: {r.stderr.strip()[-200:]}")
+    return json.loads(r.stdout)
+
+
+def _remote_fmt(a):
+    if a.get("password") or a.get("format", "zip") not in REMOTE_FORMATS:
+        raise V.ValidationError("format", "on a remote server: zip or tar formats without a password "
+                                          "(LAC never puts passwords into Ansible arguments)")
 
 
 def out_path(a) -> str:
@@ -134,6 +174,11 @@ def _create_verify(a, ctx):
         checks.append(Check(T("tar can list the archive", "tar 목록 확인"), ["tar", "-tf", out]))
     elif a["format"] == "7z" and ctx.executor.which("7z"):
         checks.append(Check(T("7z integrity test", "7z 무결성 테스트"), ["7z", "t", out]))
+    if _remote(ctx):
+        if a["format"].startswith("tar"):
+            checks.append(Check(T("Archive content equals the originals (tar --compare)", "압축 내용이 원본과 같음 (tar --compare)"),
+                                ["tar", "--compare", "-f", out, "-C", base]))
+        return checks
     checks.append(Check(T("Test-extract to a temp dir and compare SHA-256 with originals", "임시 폴더에 해제 후 원본과 SHA-256 비교"),
                         api=lambda: A.roundtrip_check(out, base, names, pw), api_label="extract + hashlib.sha256 compare"))
     return checks
@@ -174,6 +219,8 @@ register(Action(
             Param("level", kind="int", validate=lambda v, c: V.int_range(v, 0, 9, "level")),
             Param("password", kind="secret")],
     plan=_create_plan, verify=_create_verify, guards=_create_guards, cli=_create_cli, result=_create_result,
+    remote=lambda a, ctx: _remote_fmt(a) or [ansible_step(ctx, "ansible.builtin.command", {"argv": st.argv, "chdir": st.cwd}) if st.cwd
+                                             else command_step(ctx, st.argv) for st in _create_plan(a, ctx)],
 ))
 
 
@@ -189,6 +236,8 @@ def _archive(v, ctx):
 
 def _needs_api(a, ctx) -> bool:
     fmt = A.detect(a["archive"])
+    if _remote(ctx):
+        return any(m["encrypted"] for m in members(ctx.executor, a["archive"]))
     if fmt in ("zip", "7z"):
         try:
             if A.is_encrypted(a["archive"]):
@@ -219,13 +268,22 @@ def _extract_plan(a, ctx):
 
 
 def _extract_guards(a, ctx):
-    if _needs_api(a, ctx) and A.is_encrypted(a["archive"]) and not a["password"]:
+    if _remote(ctx):
+        _remote_fmt({"password": a["password"], "format": A.detect(a["archive"])})
+        if _needs_api(a, ctx):     # encrypted: the password would have to travel in Ansible arguments
+            raise V.ValidationError("archive", ENC_REMOTE)
+    elif _needs_api(a, ctx) and A.is_encrypted(a["archive"]) and not a["password"]:
         raise V.ValidationError("password", "this archive is encrypted; enter the password")
-    ok, msg = A.safe_member_names(a["archive"], a["password"])
+    if _remote(ctx):
+        ms = members(ctx.executor, a["archive"])
+        bad = [m["name"] for m in ms if m["name"].startswith("/") or ".." in m["name"].replace("\\", "/").split("/")]
+        ok, msg = not bad, "unsafe member paths: " + ", ".join(bad[:10])
+    else:
+        ok, msg = A.safe_member_names(a["archive"], a["password"])
     if not ok:
         return [Guard("deny", T(f"Refusing to extract: {msg}", f"해제 거부: {msg}"))]
     try:
-        names = {m["name"].split("/")[0] for m in A.list_members(a["archive"], a["password"])}
+        names = {m["name"].split("/")[0] for m in members(ctx.executor, a["archive"], a["password"])}
     except Exception:  # noqa: BLE001
         names = set()
     clash = [n for n in names if n and ctx.executor.exists(os.path.join(a["dest_dir"], n))]
@@ -238,15 +296,26 @@ def _extract_guards(a, ctx):
 def _extract_verify(a, ctx):
     def check():
         try:
-            members = A.list_members(a["archive"], a["password"])
+            ms = members(ctx.executor, a["archive"], a["password"])
         except Exception as e:  # noqa: BLE001
             return False, str(e)
-        missing = [m["name"] for m in members if not os.path.lexists(os.path.join(a["dest_dir"], m["name"].rstrip("/")))]
-        return (not missing, f"{len(members) - len(missing)}/{len(members)} entries present in {a['dest_dir']}"
+        paths = [os.path.join(a["dest_dir"], m["name"].rstrip("/")) for m in ms]
+        if _remote(ctx):   # shortcut: lists the whole destination once; fine for test folders, slow for huge trees
+            have = set(ctx.executor.run(["find", a["dest_dir"]], timeout=600).stdout.splitlines())
+            missing = [m["name"] for m, p in zip(ms, paths) if p not in have]
+        else:
+            missing = [m["name"] for m, p in zip(ms, paths) if not os.path.lexists(p)]
+        return (not missing, f"{len(ms) - len(missing)}/{len(ms)} entries present in {a['dest_dir']}"
                 + ("\nmissing: " + ", ".join(missing[:10]) if missing else ""))
     return [Check(T("Every archive entry exists in the destination", "모든 항목이 대상 폴더에 존재"), api=check,
                   api_label="compare archive listing with destination"),
             Check(T("Destination listing", "대상 폴더 목록"), ["ls", "-la", "--", a["dest_dir"]])]
+
+
+def _remote_extract(a, ctx):
+    if _needs_api(a, ctx):
+        raise V.ValidationError("archive", ENC_REMOTE)
+    return [command_step(ctx, st.argv) for st in _extract_plan(a, ctx)]
 
 
 def _extract_cli(a):
@@ -268,4 +337,5 @@ register(Action(
             Param("dest_dir", kind="path", required=True, validate=_dest_dir),
             Param("password", kind="secret")],
     plan=_extract_plan, verify=_extract_verify, guards=_extract_guards, cli=_extract_cli,
+    remote=lambda a, ctx: _remote_fmt({"password": a["password"], "format": A.detect(a["archive"])}) or _remote_extract(a, ctx),
 ))

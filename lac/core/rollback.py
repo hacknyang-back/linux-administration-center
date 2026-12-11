@@ -7,6 +7,7 @@ Pending rollbacks are persisted to the state dir, so a server restart still roll
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 import time
@@ -30,7 +31,8 @@ class RollbackManager:
             except ValueError:
                 f.unlink(missing_ok=True)
                 continue
-            self._schedule(item, max(0.0, item["deadline"] - time.time()))
+            if not item.get("remote"):              # remote rollbacks are timed by systemd on the target itself
+                self._schedule(item, max(0.0, item["deadline"] - time.time()))
 
     def arm(self, spec: tuple[str, dict], seconds: int, title: str, actor: str) -> dict:
         rid = secrets.token_hex(6)
@@ -39,6 +41,33 @@ class RollbackManager:
         (self.dir / f"{rid}.json").write_text(json.dumps(item))
         self._schedule(item, seconds)
         return {"id": rid, "deadline": item["deadline"], "seconds": seconds, "restore_action": spec[0]}
+
+    def arm_remote(self, rid: str, server: dict, unit: str, seconds: int, title: str, actor: str, restore: str,
+                   armed_at: float | None = None) -> dict:
+        """Record a rollback that a systemd timer ON THE TARGET runs (armed before the change, so it works even if the
+        change cuts the manager's SSH). Keep = stop the timer there; revert now = start its service there."""
+        armed_at = armed_at or time.time()     # the target's timer started when the arm step ran, not now
+        item = {"id": rid, "title": title, "actor": actor, "created": armed_at, "deadline": armed_at + seconds,
+                "remote": {"id": server["id"], "name": server["name"]}, "unit": unit, "restore": restore}
+        (self.dir / f"{rid}.json").write_text(json.dumps(item))
+        return {"id": rid, "deadline": item["deadline"], "seconds": seconds, "restore_action": restore,
+                "remote": server["name"], "unit": unit}
+
+    def get(self, rid: str) -> dict | None:
+        if not re.fullmatch(r"[0-9a-f]{12}", rid or ""):     # ids come from the URL; never build other paths
+            return None
+        f = self.dir / f"{rid}.json"
+        try:
+            return json.loads(f.read_text()) if f.exists() else None
+        except ValueError:
+            return None
+
+    def forget(self, rid: str, status: str) -> None:
+        item = self.get(rid)
+        if item:
+            (self.dir / f"{rid}.json").unlink(missing_ok=True)
+            self.history.append({"id": rid, "title": item["title"], "time": time.time(), "status": status,
+                                 "audit_id": None, "message": f"{item['remote']['name']}: {item['unit']}"})
 
     def _schedule(self, item, delay):
         t = threading.Timer(delay, self._fire, args=(item["id"],))
@@ -67,7 +96,7 @@ class RollbackManager:
         ctx = self.runner.ctx()
         try:
             args = action.validate(item["args"], ctx)
-            for g in (action.guards(args, ctx) if action.guards else []):
+            for g in action.all_guards(args, ctx):
                 if g.level == "retype":
                     return g.retype
         except Exception:  # noqa: BLE001
@@ -98,8 +127,12 @@ class RollbackManager:
         for f in self.dir.glob("*.json"):
             try:
                 item = json.loads(f.read_text())
+                if item.get("remote") and time.time() > item["deadline"] + 30:
+                    self.forget(item["id"], "fired_on_target")   # the target's timer ran the restore
+                    continue
                 out.append({"id": item["id"], "title": item["title"], "deadline": item["deadline"],
-                            "remaining": max(0, int(item["deadline"] - time.time()))})
+                            "remaining": max(0, int(item["deadline"] - time.time())),
+                            "remote": (item.get("remote") or {}).get("name")})
             except ValueError:
                 pass
         return out

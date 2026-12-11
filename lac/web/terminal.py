@@ -29,7 +29,8 @@ def _set_size(fd: int, rows: int, cols: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", max(rows, 2), max(cols, 10), 0, 0))
 
 
-async def terminal_session(ws: WebSocket, state, user_info: dict, actor: str):
+async def terminal_session(ws: WebSocket, state, user_info: dict, actor: str, remote=None):
+    """remote: an SSHExecutor -> the PTY runs `ssh -tt` to that server (as its configured account) instead of a local shell."""
     if len(_active) >= MAX_SESSIONS:
         await ws.close(code=4429, reason="too many terminal sessions")
         return
@@ -40,10 +41,12 @@ async def terminal_session(ws: WebSocket, state, user_info: dict, actor: str):
     env = {"HOME": home, "USER": state.settings.app_user, "LOGNAME": state.settings.app_user, "SHELL": shell,
            "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": os.environ.get("LANG", "C.UTF-8"),
            "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin", "LAC_TERMINAL": "1"}
-    pid, fd = state.executor.spawn_pty([shell, "-l"], env, home)
+    argv = remote.ssh_argv(tty=True) if remote else [shell, "-l"]
+    target = remote.target if remote else "local"
+    pid, fd = state.executor.spawn_pty(argv, env, home)
     _active.add(pid)
     started = time.time()
-    _audit(state, actor, "started", f"pid {pid}, shell {shell}", 0)
+    _audit(state, actor, "started", f"pid {pid}, " + (f"ssh {remote.address}" if remote else f"shell {shell}"), 0, target)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[bytes | None] = asyncio.Queue()
 
@@ -57,7 +60,9 @@ async def terminal_session(ws: WebSocket, state, user_info: dict, actor: str):
             loop.remove_reader(fd)
 
     loop.add_reader(fd, on_read)
-    banner = (f"\x1b[36m[LAC] Shell for '{state.settings.app_user}' (not root). sudo asks for the account password. "
+    banner = (f"\x1b[36m[LAC] SSH to {remote.target} ({remote.address}) with LAC's key; trusted host keys only. "
+              f"Idle timeout {state.settings.terminal_idle_minutes} min.\x1b[0m\r\n" if remote else
+              f"\x1b[36m[LAC] Shell for '{state.settings.app_user}' (not root). sudo asks for the account password. "
               f"Idle timeout {state.settings.terminal_idle_minutes} min.\x1b[0m\r\n")
     await ws.send_text(banner)
     last_input = time.time()
@@ -115,7 +120,7 @@ async def terminal_session(ws: WebSocket, state, user_info: dict, actor: str):
         os.close(fd)
         threading.Thread(target=_reap, args=(pid,), daemon=True).start()   # avoid zombies
         _active.discard(pid)
-        _audit(state, actor, "ended", f"pid {pid}", int((time.time() - started) * 1000))
+        _audit(state, actor, "ended", f"pid {pid}", int((time.time() - started) * 1000), target)
 
 
 def _reap(pid):
@@ -125,7 +130,7 @@ def _reap(pid):
         pass
 
 
-def _audit(state, actor, what, detail, ms):
-    res = ActionResult(action="terminal.session", status="success", title=f"Web terminal {what}",
+def _audit(state, actor, what, detail, ms, target="local"):
+    res = ActionResult(action="terminal.session", status="success", title=f"Web terminal {what}", target=target,
                        message=detail, duration_ms=ms)
     state.audit.record(res, "terminal", actor, "web", [])

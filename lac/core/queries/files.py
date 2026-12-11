@@ -55,6 +55,9 @@ def detail(ex, path: str, app_user: str, app_groups: set[str]) -> dict:
     st["ls_output"] = r.stdout.strip()
     r = ex.run(["getfacl", "-p", "--", path])
     st["acl"] = r.stdout.strip() if r.returncode == 0 else None
+    if st["acl"]:
+        from ..actions.acl import parse
+        st["acl_entries"] = parse(st["acl"])
     if st["type"] == "file":
         r = ex.run(["file", "-b", "--", path])
         st["file_type"] = r.stdout.strip() if r.returncode == 0 else ""

@@ -13,7 +13,7 @@ export async function render(root, ctx) {
   const table = dataTable({
     key: 'name', selectable: true, initialSort: 'uid',
     columns: [
-      { key: 'name', label: t('username'), sort: true, render: u => h('div', h('div.name', u.name, u.name === ctx.meta.app_user ? h('span.badge.accent', { style: { marginLeft: '6px' } }, 'LAC') : null), u.comment ? h('div.sub', u.comment) : null) },
+      { key: 'name', label: t('username'), sort: true, render: u => h('div', h('div.name', u.name, u.name === (ctx.target ? ctx.target.user : ctx.meta.app_user) ? h('span.badge.accent', { style: { marginLeft: '6px' } }, 'LAC') : null), u.comment ? h('div.sub', u.comment) : null) },
       { key: 'uid', label: 'UID', sort: true, num: true },
       { key: 'primary_group', label: t('primary_group'), sort: true, render: u => h('span.chip.primary', u.primary_group) },
       { key: 'groups', label: t('supp_groups'), render: u => h('div', u.groups.slice(0, 6).map(g => h('span.chip.static', g)), u.groups.length > 6 ? h('span.muted.small', ` +${u.groups.length - 6}`) : null) },
@@ -23,6 +23,7 @@ export async function render(root, ctx) {
       { key: '', label: '', cls: 'actions', render: u => h('div.row', { style: { gap: '4px', justifyContent: 'flex-end', flexWrap: 'nowrap' } },
         h('button.btn.sm', { onclick: () => editUser(u) }, icon('edit', 'sm'), t('edit')),
         h('button.btn.sm.icon', { title: t('set_password'), onclick: () => setPassword(u) }, icon('key', 'sm')),
+        h('button.btn.sm.icon', { title: t('chage'), onclick: () => aging(u) }, icon('clock', 'sm')),
         u.status === 'locked' ? h('button.btn.sm.icon', { title: t('unlock'), onclick: () => lock(u, false) }, icon('unlock', 'sm'))
           : h('button.btn.sm.icon', { title: t('lock'), onclick: () => lock(u, true) }, icon('lock', 'sm')),
         h('button.btn.sm.icon.danger', { title: t('delete'), onclick: () => del(u) }, icon('trash', 'sm'))) },
@@ -87,6 +88,11 @@ export async function render(root, ctx) {
       intro: t('pw_stdin_help'),
       fields: [{ name: 'password', label: t('new_password'), type: 'password', required: true, full: true }] });
   }
+  const aging = u => runAction({ action: 'user.chage', title: `${t('chage')}: ${u.name}`, iconName: 'clock', fixed: { username: u.name }, intro: t('chage_intro'),
+    values: { max_days: '', min_days: '', warn_days: '', inactive_days: '', expire: '' },
+    fields: [{ name: 'max_days', label: t('chage_max'), type: 'number' }, { name: 'min_days', label: t('chage_min'), type: 'number' },
+      { name: 'warn_days', label: t('chage_warn'), type: 'number' }, { name: 'inactive_days', label: t('chage_inactive'), type: 'number' },
+      { name: 'expire', label: t('chage_expire'), help: 'YYYY-MM-DD · -1 = never', full: true }] }).then(() => load());
   const lock = (u, on) => runAction({ action: on ? 'user.lock' : 'user.unlock', title: `${t(on ? 'lock' : 'unlock')}: ${u.name}`, iconName: on ? 'lock' : 'unlock',
     fixed: { username: u.name }, submitLabel: t(on ? 'lock' : 'unlock'), intro: t(on ? 'lock_intro' : 'unlock_intro') });
   const del = u => runAction({ action: 'user.delete', title: `${t('delete_user')}: ${u.name}`, iconName: 'trash', fixed: { username: u.name },
@@ -102,6 +108,35 @@ export async function render(root, ctx) {
         }
       });
   }
+  const sudoGrant = (u, scope) => runAction({ action: 'sudo.grant', title: `${t('su.grant')}: ${u.name}`, iconName: 'shield', fixed: { user: u.name },
+    values: { scope, commands: '/usr/bin/systemctl', nopasswd: false }, intro: h('span.muted.small', t('su.intro')),
+    fields: [{ name: 'scope', label: t('su.scope'), type: 'select', options: [{ value: 'commands', label: t('su.scope_cmds') }, { value: 'all', label: t('su.scope_all') }] },
+      { name: 'commands', label: t('su.commands'), full: true, help: '/usr/bin/systemctl, /usr/bin/journalctl' }, { name: 'nopasswd', label: t('su.nopasswd'), type: 'checkbox' }] });
+  function sudoBox(u, d) {
+    const box = h('div', loading());
+    api.get(`/api/users/${encodeURIComponent(u.name)}/sudo`).then(s => clear(box,
+      s.status !== 'success' ? h('div.muted.small', s.message || s.status) : h('pre.mono.small', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, s.output || '—'),
+      h('div.row', { style: { gap: '6px', marginTop: '8px', flexWrap: 'wrap' } },
+        s.lac_file ? h('span.badge.info', s.path) : null,
+        h('button.btn.sm', { onclick: () => { d.close(); sudoGrant(u, 'commands'); } }, icon('plus', 'sm'), t('su.grant')),
+        s.lac_file ? h('button.btn.sm.danger', { onclick: () => { d.close(); runAction({ action: 'sudo.revoke', title: `${t('su.revoke')}: ${u.name}`, iconName: 'trash', fixed: { user: u.name } }); } }, icon('trash', 'sm'), t('su.revoke')) : null))).catch(e => clear(box, h('div.muted.small', String(e.message || e))));
+    return box;
+  }
+  function keysBox(u, d) {
+    const box = h('div', loading());
+    const add = () => { d.close(); runAction({ action: 'sshkey.add', title: `${t('sk.add')}: ${u.name}`, iconName: 'key', fixed: { user: u.name },
+      intro: h('span.muted.small', t('sk.intro')), fields: [{ name: 'key', label: t('sk.key'), type: 'textarea', rows: 4, required: true, placeholder: 'ssh-ed25519 AAAA… user@host' }] }); };
+    api.get(`/api/users/${encodeURIComponent(u.name)}/keys`).then(s => clear(box,
+      s.status !== 'success' ? h('div.muted.small', s.message || s.status)
+        : !s.keys.length ? h('div.muted.small', s.exists ? t('sk.none') : t('sk.nofile'))
+        : h('div.stack', { style: { gap: '6px' } }, s.keys.map(k => h('div.row', { style: { gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+            h('span.badge', k.type.replace('ssh-', '')), h('code.small', { style: { overflowWrap: 'anywhere' } }, k.fingerprint), k.comment ? h('span.muted.small', k.comment) : null,
+            k.options ? h('span.badge.warn', { title: k.options }, t('sk.options')) : null,
+            k.lac ? h('button.btn.sm.danger', { title: t('delete'), onclick: () => { d.close(); runAction({ action: 'sshkey.remove', title: `${t('sk.remove')}: ${u.name}`, iconName: 'trash', fixed: { user: u.name, fingerprint: k.fingerprint } }); } }, icon('trash', 'sm'))
+              : h('span.badge', { title: t('sk.hand_tip') }, t('sk.hand'))))),
+      h('div.row', { style: { marginTop: '8px' } }, h('button.btn.sm', { onclick: add }, icon('plus', 'sm'), t('sk.add'))))).catch(e => clear(box, h('div.muted.small', String(e.message || e))));
+    return box;
+  }
   function details(u) {
     const memberBox = h('div');
     const d = drawer({ title: u.name, iconName: 'user', body: h('div',
@@ -109,8 +144,12 @@ export async function render(root, ctx) {
         [t('shell'), h('span.mono', u.shell)], [t('status'), statusBadge(u.status)], [t('type'), u.system ? t('u.system') : t('u.regular')]]),
       h('div.section-title', icon('users', 'sm'), t('group_membership')),
       memberBox,
+      h('div.section-title', icon('key', 'sm'), t('sk.title')),
+      keysBox(u, { close: () => d.close() }),
+      h('div.section-title', icon('shield', 'sm'), t('su.title')),
+      u.uid === 0 ? h('div.muted.small', 'root') : sudoBox(u, { close: () => d.close() }),
       h('div.section-title', icon('terminal', 'sm'), t('check_with_cli')),
-      ...[`getent passwd ${u.name}`, `id ${u.name}`, `sudo passwd -S ${u.name}`].map(c => h('div.cmd', h('span.prompt.mono', '$'), h('code', c)))),
+      ...[`getent passwd ${u.name}`, `id ${u.name}`, `sudo passwd -S ${u.name}`, `sudo -l -U ${u.name}`, `sudo ssh-keygen -lf ~${u.name}/.ssh/authorized_keys`].map(c => h('div.cmd', h('span.prompt.mono', '$'), h('code', c)))),
       foot: [h('button.btn', { onclick: () => { d.close(); editUser(u); } }, icon('edit', 'sm'), t('edit')),
         h('button.btn', { onclick: () => { d.close(); setPassword(u); } }, icon('key', 'sm'), t('set_password')),
         h('button.btn.danger', { onclick: () => { d.close(); del(u); } }, icon('trash', 'sm'), t('delete'))] });

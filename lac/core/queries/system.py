@@ -93,7 +93,7 @@ def services_status(ex, units=None) -> list[dict]:
     for line in r.stdout.splitlines() + [""]:
         if not line.strip():
             if cur:
-                if cur.get("LoadState") != "not-found":
+                if cur.get("LoadState") != "not-found" and all(o["unit"] != cur.get("Id") for o in out):   # sshd→ssh, mysql→mariadb: aliases show the same Id
                     out.append({"unit": cur.get("Id"), "active": cur.get("ActiveState"), "sub": cur.get("SubState"),
                                 "enabled": cur.get("UnitFileState"), "description": cur.get("Description")})
                 cur = {}

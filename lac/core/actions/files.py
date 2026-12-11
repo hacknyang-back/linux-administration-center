@@ -8,7 +8,36 @@ from .. import policy
 from .. import validators as V
 from ..queries import accounts as Q
 from ..registry import Action, Check, Guard, Param, Step, T, register
+from ..remote import ansible_step, command_step, same_argv
 from .common import absent_check, check_contains, exists_check
+
+
+def _remote_chmod(a, ctx):
+    if a["recursive"]:   # ansible file recurse= only applies to state=directory; run the same chmod -R as locally
+        return [command_step(ctx, ["chmod", "-R", "--", a["mode"], a["path"]], become=_needs_priv_change(a, ctx))]
+    return [ansible_step(ctx, "ansible.builtin.file", {"path": a["path"], "mode": a["mode"]}, become=_needs_priv_change(a, ctx))]
+
+
+def _tree_check(a, test: list[str], what: str, privileged=True):
+    """-R only: find lists the first entry below the path that still differs (symlinks are skipped, chown -R does not follow them)."""
+    return Check(T(f"find: nothing below {a['path']} with another {what}", f"find: {a['path']} 아래에 다른 {what} 없음"),
+                 ["find", a["path"], "!", "-type", "l", *test, "-print", "-quit"],
+                 lambda r: r.returncode == 0 and not r.stdout.strip(), privileged=privileged)
+
+
+def _remote_file(key):
+    """chown/chgrp on a remote server: ansible.builtin.file owner/group; -R runs the same chown/chgrp -R as locally."""
+    def plan(a, ctx):
+        if a["recursive"]:
+            if key == "owner":
+                return [command_step(ctx, _chown_plan(a, ctx)[0].argv, become=True)]
+            return [command_step(ctx, ["chgrp", "-R", "--", a["group"], a["path"]], become=_chgrp_priv(a, ctx))]
+        args = {"path": a["path"], "owner": a["owner"]} if key == "owner" else {"path": a["path"]}
+        if a.get("group"):
+            args["group"] = a["group"]
+        become = True if key == "owner" else _chgrp_priv(a, ctx)
+        return [ansible_step(ctx, "ansible.builtin.file", args, become=become)]
+    return plan
 
 
 def _existing(v, ctx):
@@ -39,9 +68,11 @@ def _needs_priv_change(a, ctx) -> bool:
     return False
 
 
-def _hard(path):
-    if policy.hard_denied(path):
-        return [Guard("deny", T(f"{path} is protected by LAC.", f"{path} 는 LAC 보호 경로입니다."))]
+def _hard(path, ctx=None, follow=True):
+    if policy.hard_denied(path, ctx and ctx.executor, follow):
+        real = policy.resolved(path, ctx and ctx.executor, follow)
+        shown = f"{path} (→ {real[0]})" if real else path
+        return [Guard("deny", T(f"{shown} is protected by LAC.", f"{shown} 는 LAC 보호 경로입니다."))]
     return []
 
 
@@ -90,12 +121,14 @@ register(Action(
             Param("recursive", kind="bool", default=False)],
     plan=lambda a, ctx: [Step(["chmod"] + (["-R"] if a["recursive"] else []) + ["--", a["mode"], a["path"]])],
     verify=lambda a, ctx: [_stat_check(a["path"], a["mode"] if a["mode"].isdigit() else None),
-                           Check(T("ls -ld view", "ls -ld 확인"), ["ls", "-ld", "--", a["path"]])],
-    guards=lambda a, ctx: _hard(a["path"]) or (policy.path_guards(a["path"], T("Changing permissions of", "권한을 변경하면"), a["recursive"])
+                           Check(T("ls -ld view", "ls -ld 확인"), ["ls", "-ld", "--", a["path"]])]
+    + ([_tree_check(a, ["!", "-perm", a["mode"].zfill(4)], "mode", _needs_priv_change(a, ctx))] if a["recursive"] and a["mode"].isdigit() else []),
+    guards=lambda a, ctx: _hard(a["path"], ctx) or (policy.path_guards(a["path"], T("Changing permissions of", "권한을 변경하면"), a["recursive"], ctx.executor)
                                                + _setid_guards(a, ctx)),
     precheck=lambda a, ctx: (T("Mode is already " + a["mode"], "이미 권한이 " + a["mode"] + " 입니다.")
                              if a["mode"].isdigit() and not a["recursive"]
                              and int(ctx.executor.stat(a["path"])["mode_octal"], 8) == int(a["mode"], 8) else None),
+    remote=_remote_chmod,
 ))
 
 
@@ -127,9 +160,10 @@ register(Action(
             Param("owner", required=True, validate=_owner),
             Param("group", validate=_group),
             Param("recursive", kind="bool", default=False)],
-    plan=_chown_plan,
-    verify=lambda a, ctx: [_stat_check(a["path"], None, a["owner"], a["group"])],
-    guards=lambda a, ctx: _hard(a["path"]) or policy.path_guards(a["path"], T("Changing ownership of", "소유자를 변경하면"), a["recursive"]),
+    plan=_chown_plan, remote=_remote_file("owner"),
+    verify=lambda a, ctx: [_stat_check(a["path"], None, a["owner"], a["group"])]
+    + ([_tree_check(a, ["(", "!", "-user", a["owner"], *(["-o", "!", "-group", a["group"]] if a["group"] else []), ")"], "owner")] if a["recursive"] else []),
+    guards=lambda a, ctx: _hard(a["path"], ctx) or policy.path_guards(a["path"], T("Changing ownership of", "소유자를 변경하면"), a["recursive"], ctx.executor),
 ))
 
 
@@ -149,8 +183,10 @@ register(Action(
             Param("group", required=True, validate=_group),
             Param("recursive", kind="bool", default=False)],
     plan=lambda a, ctx: [Step(["chgrp"] + (["-R"] if a["recursive"] else []) + ["--", a["group"], a["path"]])],
-    verify=lambda a, ctx: [_stat_check(a["path"], None, None, a["group"])],
-    guards=lambda a, ctx: _hard(a["path"]) or policy.path_guards(a["path"], T("Changing the group of", "그룹을 변경하면"), a["recursive"]),
+    remote=_remote_file("group"),
+    verify=lambda a, ctx: [_stat_check(a["path"], None, None, a["group"])]
+    + ([_tree_check(a, ["!", "-group", a["group"]], "group", _chgrp_priv(a, ctx))] if a["recursive"] else []),
+    guards=lambda a, ctx: _hard(a["path"], ctx) or policy.path_guards(a["path"], T("Changing the group of", "그룹을 변경하면"), a["recursive"], ctx.executor),
 ))
 
 
@@ -176,8 +212,10 @@ register(Action(
     summary=T("mkdir creates a directory; its mode is 0777 minus the umask.", "mkdir 는 디렉터리를 만듭니다 (권한 = 0777 - umask)."),
     params=[Param("path", kind="path", required=True, validate=_new_path)],
     plan=lambda a, ctx: [Step(["mkdir", "--", a["path"]])],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.file", {"path": a["path"], "state": "directory"},
+                                        become=_parent_writable_priv(a, ctx))],
     verify=lambda a, ctx: [exists_check(a["path"])],
-    guards=lambda a, ctx: _hard(a["path"]) or policy.path_guards(a["path"], T("Creating files in", "파일을 생성하면"))
+    guards=lambda a, ctx: _hard(a["path"], ctx) or policy.path_guards(a["path"], T("Creating files in", "파일을 생성하면"), ex=ctx.executor)
     if _parent_writable_priv(a, ctx) else [],
 ))
 
@@ -188,8 +226,9 @@ register(Action(
               "touch 는 빈 파일을 만듭니다 (이미 있으면 시간만 갱신)."),
     params=[Param("path", kind="path", required=True, validate=_new_path)],
     plan=lambda a, ctx: [Step(["touch", "--", a["path"]])],
+    remote=same_argv(lambda a, ctx: [Step(["touch", "--", a["path"]])], become=_parent_writable_priv),
     verify=lambda a, ctx: [exists_check(a["path"])],
-    guards=lambda a, ctx: _hard(a["path"]) or policy.path_guards(a["path"], T("Creating files in", "파일을 생성하면"))
+    guards=lambda a, ctx: _hard(a["path"], ctx) or policy.path_guards(a["path"], T("Creating files in", "파일을 생성하면"), ex=ctx.executor)
     if _parent_writable_priv(a, ctx) else [],
 ))
 
@@ -210,21 +249,23 @@ register(Action(
     params=[Param("path", kind="path", required=True, validate=_existing),
             Param("target", kind="path", required=True, validate=_rename_target)],
     plan=lambda a, ctx: [Step(["mv", "-n", "-T", "--", a["path"], a["target"]])],
+    remote=same_argv(lambda a, ctx: [Step(["mv", "-n", "-T", "--", a["path"], a["target"]])],
+                     become=lambda a, ctx: not ctx.executor.access(os.path.dirname(a["path"]), "w") or not ctx.executor.access(os.path.dirname(a["target"]), "w")),
     verify=lambda a, ctx: [exists_check(a["target"]), absent_check(a["path"])],
-    guards=lambda a, ctx: _hard(a["path"]) or _hard(a["target"]) or policy.path_guards(a["path"], T("Moving", "이동하면")),
+    guards=lambda a, ctx: _hard(a["path"], ctx, False) or _hard(a["target"], ctx, False) or policy.path_guards(a["path"], T("Moving", "이동하면"), ex=ctx.executor, follow=False),
 ))
 
 
 def _del_guards(a, ctx):
     p = a["path"]
-    if _hard(p):
-        return _hard(p)
+    if _hard(p, ctx, False):
+        return _hard(p, ctx, False)
     if p in ("/", ) or p.count("/") == 1:
         return [Guard("deny", T("Deleting a top-level directory is not allowed.", "최상위 디렉터리 삭제는 허용되지 않습니다."))]
     u = Q.user(ctx.executor, ctx.app_user)
     if u and p == u["home"]:
         return [Guard("deny", T("Deleting the LAC account's home is not allowed.", "LAC 실행 계정의 홈은 삭제할 수 없습니다."))]
-    g = policy.path_guards(p, T("Deleting", "삭제하면"))
+    g = policy.path_guards(p, T("Deleting", "삭제하면"), ex=ctx.executor, follow=False)
     if not g:
         is_dir = ctx.executor.stat(p)["type"] == "dir"
         g.append(Guard("retype" if is_dir else "confirm",
@@ -244,5 +285,8 @@ register(Action(
     plan=lambda a, ctx: [Step(["rm", "-r", "-f", "--", a["path"]] if ctx.executor.stat(a["path"])["type"] == "dir"
                               else ["rm", "-f", "--", a["path"]])],
     verify=lambda a, ctx: [absent_check(a["path"])],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.file", {"path": a["path"], "state": "absent"},
+                                        become=not ctx.executor.access(os.path.dirname(a["path"]), "w") or
+                                        (ctx.executor.is_dir(a["path"]) and not _owned_by_app(ctx, a["path"])))],
     guards=_del_guards,
 ))

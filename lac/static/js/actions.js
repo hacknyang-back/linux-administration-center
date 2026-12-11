@@ -61,7 +61,7 @@ function control(f, vals, set) {
       return h('textarea', { id, rows: f.rows || 4, value: v ?? '', placeholder: f.placeholder || '', oninput: e => set(f.name, e.target.value) });
     case 'list':
       return h('input', { id, type: 'text', value: (v || []).join(', '), placeholder: f.placeholder || '',
-        oninput: e => set(f.name, e.target.value.split(/[,\s]+/).map(s => s.trim()).filter(Boolean)) });
+        oninput: e => set(f.name, e.target.value.split(f.sep || /[,\s]+/).map(s => s.trim()).filter(Boolean)) });
     case 'multi': {
       const chosen = new Set(v || []);
       const list = h('div');
@@ -102,14 +102,16 @@ function control(f, vals, set) {
 function renderPreview(p) {
   if (!p) return h('div.muted.small', h('span.spinner'), ' ', t('preview_loading'));
   if (!p.ok) return h('div.guard.deny', icon('alert'), h('div', h('b', p.field ? `${p.field}: ` : ''), p.error));
-  const prompt = p.privileged ? '#' : '$';
+  const remote = p.target && p.target !== 'local';
+  const prompt = p.privileged && !remote ? '#' : '$';
   return h('div', [
     p.no_change ? h('div.guard.confirm', icon('info'), h('div', p.no_change)) : null,
-    h('h4', icon('terminal', 'sm'), t('will_run'), p.privileged ? h('span.badge.warn', { title: t('helper_explain') }, icon('shield', 'sm'), t('as_root_helper')) : h('span.badge', t('as_user'))),
+    h('h4', icon('terminal', 'sm'), t('will_run'), remote ? [h('span.badge.accent', icon('globe', 'sm'), p.target), h('span.badge', p.via === 'ssh' ? 'SSH' : 'Ansible'), p.privileged ? h('span.badge.warn', icon('shield', 'sm'), p.via === 'ssh' ? 'sudo -n' : 'sudo (--become)') : null]
+      : p.privileged ? h('span.badge.warn', { title: t('helper_explain') }, icon('shield', 'sm'), t('as_root_helper')) : h('span.badge', t('as_user'))),
     p.planned.length ? p.planned.map(s => [cmdLine(s.kind === 'api' ? s.display.replace('[internal API] ', '') : s.display, s.kind, s.kind === 'api' ? 'API' : prompt),
       s.note ? h('div.note', s.note) : null]) : h('div.muted.small', t('nothing_to_run')),
     p.cli_equivalent && p.cli_equivalent.length ? [h('h4', { style: { marginTop: '12px' } }, icon('book', 'sm'), t('cli_equiv_title')),
-      h('div.note', t('cli_equiv_note')), p.cli_equivalent.map(c => cmdLine(c, 'edu'))] : null,
+      h('div.note', t(remote && p.via !== 'ssh' ? 'cli_equiv_remote' : 'cli_equiv_note')), p.cli_equivalent.map(c => cmdLine(c, 'edu'))] : null,
     p.checks.length ? [h('h4', { style: { marginTop: '12px' } }, icon('shieldcheck', 'sm'), t('will_verify')),
       p.checks.map(c => h('div.check-line', icon('check', 'sm'), h('div', c.description, ' ', h('code', c.display))))] : null,
   ]);
@@ -120,12 +122,13 @@ export function renderResult(res, { compact = false } = {}) {
   const ok = res.status === 'success';
   const iconFor = { success: 'check', failed: 'x', invalid: 'x', no_change: 'info', permission_required: 'lock', confirmation_required: 'alert', unsupported: 'alert' };
   const stepsDone = res.steps || [];
+  const rm = res.data && res.data.remote;
   const out = h('div');
   out.append(h('div.result-banner', { class: res.status },
     h('div.big', icon(iconFor[res.status] || 'info', 'lg')),
     h('div', h('h3', res.title || res.action, ' — ', t('status.' + res.status)),
       res.message ? h('p', res.message) : null,
-      h('p.tiny.muted', fmt.ms(res.duration_ms || 0), res.audit_id ? ` · ${t('audit')} #${res.audit_id}` : '', res.privileged ? ` · ${t('via_helper')}` : ''))));
+      h('p.tiny.muted', fmt.ms(res.duration_ms || 0), res.audit_id ? ` · ${t('audit')} #${res.audit_id}` : '', rm ? ` · ${rm.via} → ${rm.server} (${rm.address})${res.privileged ? ' · sudo --become' : ''}` : res.privileged ? ` · ${t('via_helper')}` : ''))));
   if (stepsDone.length) {
     out.append(h('div.section-title', icon('terminal', 'sm'), t('executed')));
     const tl = h('div.timeline'); out.append(tl);
@@ -135,7 +138,7 @@ export function renderResult(res, { compact = false } = {}) {
       const hasOut = (s.stdout || '').trim() || (s.stderr || '').trim();
       tl.append(h('div.step', { class: okStep ? 'good' : 'bad' },
         h('div.step-head', h('span.badge', { class: okStep ? 'ok' : 'err' }, okStep ? icon('check', 'sm') : icon('x', 'sm'), s.kind === 'api' ? t('internal_api') : `exit ${s.returncode}`),
-          s.privileged ? h('span.badge.warn', icon('shield', 'sm'), 'root (lac-helper)') : h('span.badge', t('as_user')),
+          rm ? h('span.badge.accent', icon('globe', 'sm'), rm.server) : s.privileged ? h('span.badge.warn', icon('shield', 'sm'), 'root (lac-helper)') : h('span.badge', t('as_user')),
           s.stdin_display ? h('span.badge.outline', 'stdin: ', s.stdin_display) : null,
           h('span.muted.tiny', fmt.ms(s.duration_ms || 0))),
         cmdLine(text, s.kind === 'api' ? 'api' : 'exec', s.kind === 'api' ? 'API' : (s.privileged ? '#' : '$')),
@@ -155,7 +158,7 @@ export function renderResult(res, { compact = false } = {}) {
   }
   if ((res.cli_equivalent || []).length) {
     out.append(h('div.section-title', icon('book', 'sm'), t('cli_equiv_title')));
-    out.append(h('div.note.small.muted', t('cli_equiv_note')));
+    out.append(h('div.note.small.muted', t(rm && rm.via !== 'ssh' ? 'cli_equiv_remote' : 'cli_equiv_note')));
     res.cli_equivalent.forEach(c => out.append(cmdLine(c, 'edu')));
   }
   if (ok && res.data && res.data.output) out.append(h('div.section-title', icon('file', 'sm'), t('result_file')), h('div.mono.small', res.data.output, res.data.size !== undefined ? ` (${fmt.bytes(res.data.size)})` : ''));
@@ -170,7 +173,8 @@ export function runAction(opts) {
     let revision = 0;
     const confirmBox = h('div');
     const previewBox = h('div.cli-panel');
-    const form = buildForm(fields, values, () => refresh());
+    const touched = new Set();   // a field the user has not edited yet is "waiting", not "wrong"
+    const form = buildForm(fields, values, (_, k) => { if (k) touched.add(k); refresh(); });
     const args = () => {
       const v = form.values();
       const a = toArgs ? toArgs(v) : { ...v };
@@ -197,8 +201,9 @@ export function runAction(opts) {
       catch (e) { next = { ok: false, error: e.detail || e.message || String(e) }; }
       if (done || running || expected !== revision) return;
       preview = next;
-      form.setError(preview.ok ? null : preview.field, preview.error);
-      clear(previewBox, renderPreview(preview));
+      const waiting = !preview.ok && preview.field && !touched.has(preview.field) && (values[preview.field] ?? '') === '';
+      form.setError(preview.ok || waiting ? null : preview.field, preview.error);
+      clear(previewBox, waiting ? h('div.why', icon('edit', 'sm'), t('preview_waiting', { field: (fields.find(f => f.name === preview.field) || {}).label || preview.field })) : renderPreview(preview));
       renderGuards();
     }, 280);
 
@@ -263,9 +268,11 @@ export function rollbackControls(rb, after) {
   const count = h('span.count', '');
   const tick = () => { const s = Math.max(0, Math.round(rb.deadline - Date.now() / 1000)); count.textContent = `${s}s`; if (s <= 0) clearInterval(iv); };
   const iv = setInterval(tick, 500); tick();
-  return h('div.row', { style: { gap: '6px' } }, h('span.small', t('auto_rollback_in')), count,
-    h('button.btn.ok.sm', { onclick: async () => { await api.post(`/api/rollbacks/${rb.id}/confirm`); clearInterval(iv); toast(t('change_kept'), '', 'success'); window.dispatchEvent(new CustomEvent('lac:rollback-cleared')); after && after(); } }, icon('check', 'sm'), t('keep_changes')),
-    h('button.btn.danger.sm', { onclick: async () => { await api.post(`/api/rollbacks/${rb.id}/revert`); clearInterval(iv); toast(t('rolled_back'), '', 'warn'); window.dispatchEvent(new CustomEvent('lac:rollback-cleared')); window.dispatchEvent(new CustomEvent('lac:action-done', { detail: {} })); after && after(); } }, icon('undo', 'sm'), t('revert_now')));
+  // remote: the timer lives on the target (systemd); a failed keep (e.g. SSH cut) means the target WILL revert
+  const failed = r => { if (r.ok) return false; toast(t('rollback_cmd_failed'), r.command || '', 'error'); return true; };
+  return h('div.row', { style: { gap: '6px' } }, h('span.small', rb.remote ? `${rb.remote} · ${t('auto_rollback_on_target')}` : t('auto_rollback_in')), count,
+    h('button.btn.ok.sm', { onclick: async () => { const r = await api.post(`/api/rollbacks/${rb.id}/confirm`); if (failed(r)) return; clearInterval(iv); toast(t('change_kept'), r.command || '', 'success'); window.dispatchEvent(new CustomEvent('lac:rollback-cleared')); after && after(); } }, icon('check', 'sm'), t('keep_changes')),
+    h('button.btn.danger.sm', { onclick: async () => { const r = await api.post(`/api/rollbacks/${rb.id}/revert`); if (failed(r)) return; clearInterval(iv); toast(t('rolled_back'), r.command || '', 'warn'); window.dispatchEvent(new CustomEvent('lac:rollback-cleared')); window.dispatchEvent(new CustomEvent('lac:action-done', { detail: {} })); after && after(); } }, icon('undo', 'sm'), t('revert_now')));
 }
 
 // quick: run without a form (e.g. Start service) — still shows the preview first

@@ -1,0 +1,14 @@
+name: Feature request / 기능 제안
+description: A management feature or visualisation you need in class or operations.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes: {label: "What do you need to do? / 하려는 작업", description: "The real Linux task (commands, files, services) and where LAC falls short."}
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes: {label: Proposed behaviour / 제안}
+  - type: input
+    id: topic
+    attributes: {label: Textbook topic or use case / 교재 주제·사용 상황}

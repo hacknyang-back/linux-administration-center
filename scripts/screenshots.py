@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 URL = os.environ.get("LAC_URL", "http://127.0.0.1:8000")
 USER = os.environ.get("LAC_USER", "admin")
 PASS = os.environ["LAC_PASS"]
-PAGES = ["dashboard", "users", "groups", "permissions", "network", "firewall", "processes", "services", "logs", "packages",
+PAGES = ["dashboard", "servers", "users", "groups", "permissions", "network", "firewall", "processes", "services", "logs", "packages",
          "scheduler", "storage", "encryption", "compression", "backup", "integrity", "guide", "audit", "terminal", "settings"]
 
 

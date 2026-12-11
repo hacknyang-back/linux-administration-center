@@ -1,0 +1,31 @@
+name: Bug report / 버그 신고
+description: Something in LAC does not work or shows a state that differs from the real system.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Security problems: do not use this form — see SECURITY.md. 보안 문제는 SECURITY.md 를 따라 비공개로 신고하세요."
+  - type: input
+    id: version
+    attributes: {label: LAC version (./run.sh version), placeholder: "1.0.1"}
+    validations: {required: true}
+  - type: input
+    id: os
+    attributes: {label: Manager OS / target server OS, placeholder: "Ubuntu 22.04.5 / Ubuntu 22.04"}
+  - type: input
+    id: menu
+    attributes: {label: LAC page and target (local or remote), placeholder: "Storage → RAID/LVM, remote"}
+  - type: textarea
+    id: cli
+    attributes: {label: CLI action and expected behaviour / 실제 CLI 작업과 기대 동작}
+    validations: {required: true}
+  - type: textarea
+    id: observed
+    attributes: {label: What happened / 관찰한 문제, description: "Exact messages; command, output and exit code from the result panel. Remove passwords, keys and private addresses."}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: Steps to reproduce / 재현 방법}
+  - type: textarea
+    id: logs
+    attributes: {label: Logs, description: "./run.sh logs -n 100, journalctl -t lac-helper (relevant lines only)", render: text}

@@ -4,6 +4,12 @@ import { h, clear, icon, card, pageHead, sourceLine, dataTable, tabs, loading, k
 import { runAction } from '../actions.js';
 
 addStrings({
+  'net.static_routes': ['Static routes (ipv4.routes)', '고정 경로 (ipv4.routes)'],
+  'net.routes_help': ['Comma-separated: DEST/PREFIX [NEXT-HOP] [METRIC]. Saved in the profile, added to the kernel table when the connection comes up.', '쉼표로 구분: 목적지/프리픽스 [다음 홉] [메트릭]. 프로필에 저장되고, 연결이 올라오면 커널 경로 표에 추가됩니다.'],
+  'net.hosts': ['Host name · /etc/hosts', '호스트 이름 · /etc/hosts'], 'net.hostname': ['Host name', '호스트 이름'], 'net.hostname_change': ['Change host name', '호스트 이름 변경'],
+  'net.hosts_add': ['Add entry', '항목 추가'], 'net.hosts_names': ['Names (canonical first, then aliases)', '이름 (대표 이름, 그다음 별칭)'], 'net.hosts_manual': ['not written by LAC', 'LAC 가 쓴 줄 아님'],
+  'net.hosts_help': ['e.g. was-01 was-01.lab', '예: was-01 was-01.lab'],
+  'net.hosts_desc': ['Static name → address mappings, consulted before DNS (nsswitch.conf: hosts: files dns). getent ahostsv4 NAME shows the IPv4 address a program gets.', '고정 이름 → 주소 매핑으로, DNS 보다 먼저 확인됩니다 (nsswitch.conf: hosts: files dns). getent ahostsv4 이름 으로 프로그램이 실제로 얻는 IPv4 주소를 확인합니다.'],
   'net.desc': ['Interfaces, routes and DNS from ip/nmcli/resolvectl. Ubuntu Desktop renders netplan to NetworkManager, so LAC edits NetworkManager profiles with nmcli. Risky changes roll back automatically unless you confirm.',
     'ip/nmcli/resolvectl 로 인터페이스, 경로, DNS 를 보여줍니다. Ubuntu Desktop 은 netplan 을 NetworkManager 로 렌더링하므로 LAC 는 nmcli 로 프로필을 편집합니다. 위험한 변경은 확인하지 않으면 자동 롤백됩니다.'],
   'net.interfaces': ['Interfaces', '인터페이스'], 'net.routes': ['Routes', '라우팅'], 'net.dns': ['DNS', 'DNS'], 'net.profiles': ['Connection profiles', '연결 프로필'],
@@ -17,6 +23,10 @@ addStrings({
   'net.dummy_intro': ['A dummy interface is a safe virtual NIC for practice: it carries no traffic and cannot disconnect this machine.', 'dummy 인터페이스는 연습용 가상 NIC 로, 트래픽이 없어 이 컴퓨터의 연결을 끊지 않습니다.'],
   'net.netplan': ['netplan files', 'netplan 파일'], 'net.read_netplan': ['Read netplan (root)', 'netplan 읽기 (root)'], 'net.runtime': ['Runtime (kernel)', '현재 적용값 (커널)'], 'net.saved': ['Saved profile', '저장된 프로필'],
   'net.manager': ['Managed by', '관리 도구'], 'net.mtu_unsupported': ['MTU is not configurable for this connection type', '이 연결 유형은 MTU 를 설정할 수 없습니다'],
+  'net.path': ['Outbound path (default route)', '외부로 나가는 경로 (기본 경로)'], 'net.p_addr': ['Address', '주소'], 'net.p_gw': ['Gateway', '게이트웨이'],
+  'net.p_onlink': ['on-link (no gateway)', '직접 연결 (게이트웨이 없음)'],
+  'net.p_none': ['No IPv4 default route: this server cannot reach other networks (ip route has no "default").', 'IPv4 기본 경로가 없습니다: 다른 네트워크로 나갈 수 없습니다 (ip route 에 "default" 없음).'],
+  'net.p_note': ['From the kernel tables (ip -j addr / ip -j route) and resolver config (resolv.conf, resolvectl dns). This shows the configured path; whether the gateway and DNS servers answer is not tested here (ping / dig in the terminal).', '커널 표(ip -j addr / ip -j route)와 리졸버 설정(resolv.conf, resolvectl dns)에서 그린 구성 경로입니다. 게이트웨이와 DNS 서버가 실제로 응답하는지는 여기서 검사하지 않습니다 (터미널에서 ping / dig).'],
   'net.ifname': ['Interface name', '인터페이스 이름'], 'net.conn_type': ['Connection type', '연결 유형'], 'net.profile_name': ['Profile name', '프로필 이름'],
 });
 
@@ -24,7 +34,7 @@ export async function render(root, ctx) {
   const body = h('div');
   let data = null, tab = 'interfaces';
   const tb = tabs([{ id: 'interfaces', label: t('net.interfaces'), icon: 'cable' }, { id: 'profiles', label: t('net.profiles'), icon: 'layers' },
-    { id: 'routes', label: t('net.routes'), icon: 'arrowright' }, { id: 'dns', label: t('net.dns'), icon: 'globe' }], id => { tab = id; draw(); });
+    { id: 'routes', label: t('net.routes'), icon: 'arrowright' }, { id: 'dns', label: t('net.dns'), icon: 'globe' }, { id: 'hosts', label: t('net.hosts'), icon: 'server' }], id => { tab = id; draw(); });
   root.append(pageHead('network', t('nav.network'), t('net.desc'), [
     h('button.btn', { onclick: load }, icon('refresh', 'sm'), t('refresh')),
     h('button.btn.primary', { onclick: addDummy }, icon('plus', 'sm'), t('net.add_dummy'))]), tb, body);
@@ -36,7 +46,23 @@ export async function render(root, ctx) {
     if (!data) return clear(body, loading());
     const defaults = new Set(data.default_devices);
     if (tab === 'interfaces') {
-      clear(body, h('div.grid.c3', data.interfaces.map(i => {
+      // outbound path from the kernel's own tables: default route → its device → that device's addresses → gateway; DNS from resolv.conf + resolvectl
+      const box = (ic, title, ...lines) => h('div.box', h('h4', icon(ic, 'sm'), title), h('div.small', lines.filter(Boolean).map(l => h('div', l))));
+      const arrow = label => h('div.arrow', icon('arrowright'), label ? h('span.mono', label) : null);
+      const stub = (data.resolv_conf || '').match(/^nameserver\s+(\S+)/m);
+      const ups = (data.dns || []).filter(x => x.servers.length);
+      const paths = (data.routes4 || []).filter(r => r.dst === 'default').map(r => {
+        const i = data.interfaces.find(x => x.name === r.dev) || { ipv4: [], state: '?' };
+        return h('div.diagram', { style: { gap: '0', marginBottom: '10px' } },
+          box('cable', r.dev, h('span.badge', { class: i.state === 'UP' ? 'ok' : 'err' }, i.state), i.mac && h('span.mono', i.mac)),
+          arrow(''), box('network', t('net.p_addr'), ...(i.ipv4.length ? i.ipv4.map(a => h('span.mono', a)) : ['—'])),
+          arrow(`metric ${r.metric ?? '—'}`), box('arrowright', t('net.p_gw'), h('span.mono', r.gateway || t('net.p_onlink')), h('span.muted', `default via ${r.gateway || '-'} dev ${r.dev}`)),
+          arrow(''), box('globe', 'DNS', stub && h('span', 'resolv.conf: ', h('span.mono', stub[1])),
+            ...ups.map(x => h('span', `${x.scope}: `, h('span.mono', x.servers.join(' '))))));
+      });
+      clear(body, card(t('net.path'), h('div', paths.length ? paths : h('div.why', icon('info', 'sm'), t('net.p_none')),
+        h('div.small.muted', t('net.p_note'))), { iconName: 'arrowright' }), h('div', { style: { height: '14px' } }),
+        h('div.grid.c3', data.interfaces.map(i => {
         const c = connOf(i.name);
         return h('div.card', h('div.card-head', h('h3', icon(i.name === 'lo' ? 'server' : i.link_type === 'ether' ? 'cable' : 'network', 'sm'), i.name),
           h('div.actions', defaults.has(i.name) ? h('span.badge.accent', t('net.default_route')) : null,
@@ -70,6 +96,21 @@ export async function render(root, ctx) {
         { key: 'gateway', label: t('net.gateway'), render: r => h('span.mono', r.gateway || '—') }, { key: 'dev', label: t('device'), sort: true },
         { key: 'protocol', label: 'proto' }, { key: 'metric', label: 'metric', num: true, sort: true }, { key: 'prefsrc', label: 'src', render: r => h('span.mono.small', r.prefsrc || '') },
         { key: 'fam', label: '', sort: true }] }).el), sourceLine(['ip -j route show', 'ip -j -6 route show']));
+    } else if (tab === 'hosts') {
+      const setName = () => runAction({ action: 'network.hostname', title: t('net.hostname_change'), iconName: 'server', values: { hostname: data.hostname },
+        fields: [{ name: 'hostname', label: 'hostnamectl set-hostname', full: true }] }).then(load);
+      const addHost = () => runAction({ action: 'network.hosts_set', title: t('net.hosts_add'), iconName: 'plus', values: { ip: '', names: [] },
+        fields: [{ name: 'ip', label: 'IP', required: true }, { name: 'names', label: t('net.hosts_names'), type: 'list', help: t('net.hosts_help') }] }).then(load);
+      clear(body, h('div.card', { style: { marginBottom: '12px', padding: '12px 16px' } }, h('div.row', { style: { gap: '10px', alignItems: 'center', flexWrap: 'wrap' } },
+          icon('server', 'sm'), h('b', t('net.hostname')), h('span.mono', data.hostname), h('span.small.muted', '(hostname · /etc/hostname)'), h('div', { style: { flex: 1 } }),
+          h('button.btn.sm', { onclick: setName }, t('net.hostname_change')))),
+        card('/etc/hosts', h('div.stack', { style: { gap: '8px' } }, h('div.small.muted', t('net.hosts_desc')),
+          dataTable({ key: 'k', rows: data.hosts.map((e, k) => ({ ...e, k })), toolbar: [h('div', { style: { flex: 1 } }), h('button.btn.sm.primary', { onclick: addHost }, icon('plus', 'sm'), t('net.hosts_add'))], columns: [
+            { key: 'ip', label: 'IP', render: e => h('span.mono', e.ip) }, { key: 'names', label: t('net.hosts_names'), render: e => h('span.mono', e.names.join(' ')) },
+            { key: '', label: '', cls: 'actions', render: e => e.lac ? h('div.row', { style: { gap: '6px', justifyContent: 'flex-end' } }, h('span.badge.info', 'LAC'),
+              h('button.btn.sm.danger', { onclick: () => runAction({ action: 'network.hosts_remove', title: `${t('delete')}: ${e.names[0]}`, iconName: 'trash', fixed: { name: e.names[0] } }).then(load) }, icon('trash', 'sm')))
+              : h('span.tiny.muted', t('net.hosts_manual')) }] }).el), { iconName: 'file' }),
+        sourceLine(['hostname', '[api] read /etc/hosts']));
     } else {
       clear(body, h('div.grid.c2', card('resolvectl dns', h('table.t', h('tbody', data.dns.map(d => h('tr', h('td', h('b', d.scope)), h('td.mono', d.servers.join(', ') || '—'))))), { iconName: 'globe', flush: true }),
         card('/etc/resolv.conf', h('pre.code.plain', data.resolv_conf), { iconName: 'file' })), sourceLine(['resolvectl dns', '[api] read /etc/resolv.conf']));
@@ -82,10 +123,10 @@ export async function render(root, ctx) {
     runAction({ action: 'network.modify', title: `${t('net.edit')}: ${cur.id}`, iconName: 'network', submitLabel: t('apply'),
       fixed: { connection: cur.uuid },
       intro: h('span', isDefault ? h('span.badge.err', icon('alert', 'sm'), t('net.default_route')) : null, ' ', t('net.rollback_note', { s: ctx.meta.rollback_seconds })),
-      values: { method: cur.method, addresses: cur.addresses, gateway: cur.gateway, dns: cur.dns, mtu: cur.mtu_supported ? Number(cur.mtu || 0) : undefined,
+      values: { method: cur.method, addresses: cur.addresses, gateway: cur.gateway, dns: cur.dns, routes: cur.routes, mtu: cur.mtu_supported ? (Number(cur.mtu) || 0) : undefined,
         autoconnect: cur.autoconnect, apply: c.active },
       toArgs: v => ({ method: v.method, addresses: v.method === 'manual' ? v.addresses : (v.addresses && v.addresses.length ? v.addresses : []),
-        gateway: v.method === 'manual' ? (v.gateway || '') : '', dns: v.dns || [], mtu: cur.mtu_supported ? v.mtu : undefined,
+        gateway: v.method === 'manual' ? (v.gateway || '') : '', dns: v.dns || [], routes: v.routes || [], mtu: cur.mtu_supported ? v.mtu : undefined,
         autoconnect: v.autoconnect, apply: v.apply }),
       fields: [
         { name: 'method', label: t('net.method'), type: 'select', options: [{ value: 'auto', label: t('net.dhcp') }, { value: 'manual', label: t('net.static') }, { value: 'disabled', label: t('disabled') }] },
@@ -93,6 +134,7 @@ export async function render(root, ctx) {
         { name: 'addresses', label: t('net.addresses'), type: 'list', placeholder: '192.168.10.5/24', full: true, show: v => v.method === 'manual' },
         { name: 'gateway', label: t('net.gateway'), placeholder: '192.168.10.1', show: v => v.method === 'manual' },
         { name: 'dns', label: t('net.dns_servers'), type: 'list', placeholder: '1.1.1.1, 8.8.8.8' },
+        { name: 'routes', label: t('net.static_routes'), type: 'list', placeholder: '10.50.0.0/16 192.168.10.254, 10.60.0.0/24 192.168.10.253 200', sep: ',', full: true, help: t('net.routes_help') },
         { name: 'autoconnect', label: t('net.autoconnect'), type: 'checkbox' },
         { name: 'apply', label: t('net.apply_now'), type: 'checkbox' },
         { name: '_rt', type: 'custom', full: true, render: () => h('div.small', h('div.section-title', t('net.runtime')), kv([['IP4', cur.runtime_addresses.join(', ') || '—'], [t('net.gateway'), cur.runtime_gateway || '—'], ['DNS', cur.runtime_dns.join(', ') || '—']])) },

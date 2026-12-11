@@ -28,7 +28,7 @@ export function explorer({ path = '', multiple = true, mode = 'any', onSelect = 
   let homePath = null;
   const placesEl = h('div.places', h('div.p-label', t('places')));
   const drawPlaces = () => clear(placesEl, h('div.p-label', t('places')), PLACES.map(([p, ic, label]) =>
-    h('button', { class: (p === '' ? st.path === homePath : st.path === p) ? 'on' : '', title: p || label, onclick: () => go(p) }, icon(ic), label)));
+    h('button', { class: (p === '' ? st.path === homePath : st.path === p) ? 'on' : '', title: p || label, 'aria-label': label, onclick: () => go(p) }, icon(ic), h('span.p-name', label))));
   const el = h('div.card.explorer',
     h('div.pathbar',
       h('button.btn.icon.sm', { title: t('up'), onclick: () => st.data && st.data.parent && go(st.data.parent) }, icon('arrowup', 'sm')),
@@ -39,7 +39,7 @@ export function explorer({ path = '', multiple = true, mode = 'any', onSelect = 
       extra),
     h('div.ex-body', placesEl, h('div.table-wrap', { style: { maxHeight: height } }, h('table.t', h('thead', h('tr',
       multiple ? h('th.cb', '') : null, h('th', t('name')), compact ? null : h('th', t('permissions')), h('th', t('owner')), compact ? null : h('th', t('group')),
-      h('th.num', t('size')), compact ? null : h('th', t('modified')))), listBody))),
+      h('th.num', t('size')), compact ? null : h('th.c-mod', t('modified')))), listBody))),
     info);
 
   function editPath() {
@@ -95,7 +95,7 @@ export function explorer({ path = '', multiple = true, mode = 'any', onSelect = 
           compact ? null : h('td', h('span.row.nowrap', { style: { gap: '6px' } }, permText(e.mode_symbolic), h('span.muted.mono.tiny', e.mode_octal))),
           h('td', e.owner), compact ? null : h('td', e.group),
           h('td.num', e.type === 'dir' ? '' : fmt.bytes(e.size)),
-          compact ? null : h('td.muted.small.nowrap', new Date(e.mtime * 1000).toLocaleString()));
+          compact ? null : h('td.c-mod.muted.small.mono.nowrap', fmt.time(e.mtime)));
         return tr;
       }));
     }

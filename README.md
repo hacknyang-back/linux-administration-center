@@ -2,15 +2,18 @@
   <img src="docs/screenshots/prompt.webp" width="120" alt="HackNyang LAC의 초록색 마스코트 Prompt">
   <h1>HackNyang LAC</h1>
   <p><strong>Linux Administration Center</strong></p>
-  <p>Ubuntu 한 대를 관리하면서 각 작업에 쓰인 Linux 명령과 결과를 배우는 웹 콘솔</p>
+  <p>실제 Linux 서버를 관리하면서, 각 작업의 실제 명령·결과·시스템 구조를 그대로 보여 주는 웹 콘솔</p>
+  <p><a href="README.en.md">English</a> · 한국어</p>
   <p>
-    <img src="https://img.shields.io/badge/Ubuntu-22.04_Desktop-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 Desktop">
+    <img src="https://img.shields.io/badge/version-1.0.1-3EC08A" alt="버전 1.0.1">
+    <img src="https://img.shields.io/badge/Ubuntu-22.04_LTS-E95420?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 LTS">
+    <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache License 2.0">
     <img src="https://img.shields.io/badge/Python-3.10-3776AB?logo=python&logoColor=white" alt="Python 3.10">
     <img src="https://img.shields.io/badge/FastAPI-Web_%2B_Textual_TUI-009688?logo=fastapi&logoColor=white" alt="FastAPI 웹과 Textual TUI">
     <img src="https://img.shields.io/badge/한국어_%2F_English-Light_%2F_Dark-3EC08A" alt="한국어와 영어, 라이트와 다크 테마">
     <img src="https://img.shields.io/badge/bind-127.0.0.1%3A8000-555" alt="기본 주소 127.0.0.1:8000">
   </p>
-  <p><a href="#미리보기--실행--검증">작업 흐름</a> · <a href="#화면-둘러보기">화면 둘러보기</a> · <a href="#안전한-구조">안전한 구조</a> · <a href="#빠른-시작">빠른 시작</a> · <a href="#접속과-인증">접속과 인증</a> · <a href="#업데이트">업데이트</a></p>
+  <p><a href="#미리보기--실행--검증">작업 흐름</a> · <a href="#화면-둘러보기">화면 둘러보기</a> · <a href="#안전한-구조">안전한 구조</a> · <a href="#설치">설치</a> · <a href="#접속과-인증">접속과 인증</a> · <a href="#업데이트와-롤백">업데이트</a> · <a href="#지원-환경과-제한">지원 환경</a></p>
 </div>
 
 <br>
@@ -18,6 +21,11 @@
 ![라이트 테마 한국어 대시보드와 다크 테마 영어 대시보드를 겹쳐 놓은 LAC 화면. CPU·메모리·디스크·네트워크 실측 지표와 시간대별 그래프를 표시한다.](docs/screenshots/hero.webp)
 
 LAC는 Cockpit이나 Windows Admin Center처럼 브라우저에서 Linux를 관리하는 콘솔입니다. 차이는 **모든 작업이 수업 자료가 된다는 것**입니다. 버튼을 누르기 전에 실행할 명령을 보여 주고, 실행한 뒤에는 실제로 실행된 명령, 출력, 종료 코드, 그리고 결과를 시스템에서 다시 확인한 검증 명령까지 한 화면에 남깁니다.
+
+**Linux CLI ↔ 실제 시스템 상태 ↔ LAC 화면 ↔ 구조 시각화**가 같은 값을 보여 주는 것이 목표입니다. 학생이 터미널에서 `mdadm`, `useradd`, `systemctl` 로 바꾼 결과는 LAC 를 새로고침하면 그대로 보이고, LAC 에서 실행한 작업은 실제 명령과 검증 결과로 남습니다. LAC 는 시뮬레이터나 웹 교재가 아니라 실제 서버를 바꾸는 관리 도구입니다.
+
+- **중앙 관리, 에이전트 없음** — LAC 는 관리 서버(Manager) 한 대에만 설치합니다. 다른 Linux 서버는 SSH(조회·검증)와 Ansible 모듈(변경)로 관리하며, 대상 서버에는 SSH 계정과 sudo 외에 설치할 것이 없습니다.
+- **강의용 시각화** — RAID·LVM 구성, 포트↔프로세스↔서비스, UFW→nftables, WEB→WAS→DB 연결을 실제 조회 결과로 그립니다. 확인하지 않은 연결은 정상으로 표시하지 않습니다.
 
 <table>
   <tr>
@@ -117,7 +125,10 @@ flowchart LR
     EXEC --> OS["Ubuntu 22.04<br/>getent · stat · systemctl · nmcli · ufw · lsblk …"]
     HELPER --> OS
     RUN --> AUDIT["감사 DB · 롤백 상태<br/>~/.local/share/lac"]
+    RUN -->|"원격: 조회·검증 SSH / 변경 Ansible 모듈"| NODES["관리 대상 Linux 서버<br/>LAC 설치 없음 · SSH 키 + sudo"]
 ```
+
+위 그림의 왼쪽(웹·API·Runner·헬퍼·감사 DB)은 **관리 서버**에만 있습니다. 관리 대상 서버의 root 권한은 그 서버 계정의 sudo 로 얻으며, 관리 서버의 root 헬퍼와는 별개입니다.
 
 - 모든 작업은 하나의 Action 레지스트리에 등록되고, 미리보기·헬퍼 허용 목록·감사·명령어 가이드가 같은 정의를 사용합니다.
 - 비밀번호와 패스프레이즈는 argv에 넣지 않고 stdin/fd로 전달하며 로그와 감사 기록에 남기지 않습니다.
@@ -125,18 +136,28 @@ flowchart LR
 
 자세한 내용은 [아키텍처](ARCHITECTURE.md)에 있습니다.
 
-## 빠른 시작
+## 설치
 
-Ubuntu 22.04 Desktop의 일반 사용자 계정, Python 3.10, Git, 인터넷 연결, 최신 웹 브라우저가 필요합니다. Git이 없다면 먼저 `sudo apt update && sudo apt install git`을 실행하세요.
+공식 지원 환경은 **Ubuntu 22.04 LTS (x86_64)** 입니다. 일반 사용자 계정(sudo 가능), 인터넷 연결, 최신 웹 브라우저가 필요합니다. 자세한 절차와 문제 해결은 [설치 문서](docs/INSTALLATION.md)에 있습니다.
 
 ```bash
-git clone https://github.com/hacknyang-back/linux-administration-center.git
-cd linux-administration-center
-./install.sh
-./run.sh
+# 1) 검증된 릴리스 받기 (GitHub Releases 의 lac-X.Y.Z.tar.gz 와 SHA256SUMS)
+mkdir -p ~/lac && cd ~/lac
+V=1.0.1
+wget https://github.com/hacknyang-back/linux-administration-center/releases/download/v$V/lac-$V.tar.gz
+wget https://github.com/hacknyang-back/linux-administration-center/releases/download/v$V/SHA256SUMS
+sha256sum -c SHA256SUMS                       # lac-1.0.1.tar.gz: OK 여야 계속
+tar xzf lac-$V.tar.gz && cd lac-$V
+
+# 2) 설치 (일반 사용자) — 원격 서버 관리까지 쓰려면 --with-ansible, 백그라운드 실행까지 하려면 --service
+./install.sh --with-ansible --service
+
+# 3) root 헬퍼 (시스템 변경 기능용, 이 단계만 root)
+sudo bash scripts/setup-privileged.sh
+./run.sh status
 ```
 
-설치 스크립트는 프로젝트 안에 Python 가상환경을 만들고 의존성을 설치합니다. Ubuntu의 가상환경 패키지가 빠져 있으면 그 패키지를 설치할 때만 sudo를 사용합니다. Claude Code, Codex CLI, Node.js는 필요하지 않습니다.
+Git 으로 받으려면 `git clone` 후 `git checkout v1.0.1` 로 릴리스 태그를 고르고 같은 `./install.sh` 를 실행합니다. 원격 스크립트를 내려받아 바로 실행하는 `curl | bash` 방식은 제공하지 않습니다.
 
 ## 접속과 인증
 
@@ -153,17 +174,18 @@ ssh -N -L 127.0.0.1:8000:127.0.0.1:8000 USER@VM_HOST
 
 ## 실행과 종료
 
-| 할 일 | 방법 |
+| 할 일 | 명령 |
 |---|---|
-| 시작 / 다시 시작 | 프로젝트에서 `./run.sh`. 종료 후 같은 명령으로 재실행 |
-| 종료 | 서버를 실행한 터미널에서 **Ctrl+C** |
-| 웹 상태 확인 | 브라우저에서 접속하거나 `curl -fsS http://127.0.0.1:8000/api/session` 실행. 로그인 전에도 인증 여부를 반환 |
-| 포트 변경 | `LAC_PORT=8010 ./run.sh` 또는 `./run.sh --port 8010`. 충돌하면 기존 서버는 그대로 두고 비어 있는 포트를 선택 |
-| 포트 설정 유지 | `~/.config/lac/config.json`에 JSON 숫자로 `{"port": 8010}` 지정. 환경 변수와 실행 옵션이 우선 |
+| 백그라운드 시작 / 종료 / 재시작 | `./run.sh start` · `./run.sh stop` · `./run.sh restart` (systemd **사용자** 유닛 `lac`, root 불필요) |
+| 상태 | `./run.sh status` — 버전, 서비스, 웹 응답, DB 무결성, 등록 서버와 마지막 연결 테스트, root 헬퍼 일치 여부 |
+| 로그 | `./run.sh logs` (`-f` 로 계속 보기) |
+| 버전 | `./run.sh version` (릴리스의 `VERSION` 파일, Git 작업 트리면 `git describe` 함께) |
+| 포그라운드 실행 | `./run.sh` (Ctrl+C 로 종료) |
+| 포트 변경 | `~/.config/lac/config.json` 에 `{"port": 8010}`, 일회성은 `LAC_PORT=8010 ./run.sh` |
+| 관리자 계정 생성·재설정 | `./run.sh set-admin admin` |
 | Textual TUI | `./run.sh tui` |
-| 권한 헬퍼 상태 | `./run.sh status` 또는 웹의 설정 화면 |
 
-서버는 포그라운드에서 실행됩니다. 실행한 터미널을 닫으면 접속이 끊길 수 있습니다. 포트를 변경한 경우 SSH 포트 전달과 상태 확인 명령의 포트도 함께 바꾸세요.
+로그아웃한 뒤에도 계속 실행되고 서버 부팅 때 자동으로 시작되게 하려면 `loginctl enable-linger $USER` 를 한 번 실행하세요. 자세한 운영 구성은 [배포 문서](docs/DEPLOYMENT.md)에 있습니다.
 
 ## 시스템 변경 권한
 
@@ -176,19 +198,17 @@ sudo bash scripts/setup-privileged.sh
 
 이 단계는 관리 도구 패키지, root 소유 헬퍼와 코어 사본, 해당 사용자 전용 sudo 규칙, 테스트용 systemd 유닛을 설치합니다. 웹과 TUI는 일반 사용자로 실행하세요. 헬퍼는 등록된 작업만 받아 인수와 보호 규칙을 다시 검사합니다. 이 계정은 시스템 변경 권한을 갖게 되므로 신뢰하는 관리자에게만 허용하세요. 실제 파일 삭제, 포맷, 패키지 변경 전에 대상과 미리보기 명령을 확인하세요.
 
-## 업데이트
+## 업데이트와 롤백
 
-서버를 Ctrl+C로 종료하세요. 중요한 기록이 있으면 `~/.local/share/lac` 전체와 사용 중인 `~/.config/lac`를 본인만 읽을 수 있는 위치에 백업한 뒤 프로젝트 디렉터리에서 실행하세요. `LAC_DATA_DIR` 또는 `LAC_CONFIG`를 지정했다면 실제 사용 경로를 백업하고 재실행할 때도 같은 값을 사용하세요.
+업데이트는 GitHub 의 **게시된 안정 릴리스**만 대상으로 하며, 기본 브랜치의 최신 커밋을 받지 않습니다.
 
 ```bash
-git pull --ff-only
-./install.sh
-# 권한 헬퍼를 사용하는 경우에만 실행
-sudo bash scripts/setup-privileged.sh
-./run.sh
+./run.sh backup              # DB(관리자·세션·감사·서버 목록)·SSH 키·설정 백업 (~/.local/share/lac/backups)
+./run.sh update              # 최신 릴리스 확인 → SHA-256 확인 → 옆 폴더(../lac-X.Y.Z)에 설치 → 백업 → 전환 → 상태 확인
+./run.sh rollback            # 직전 설치로 되돌리기 (--restore-db: 업데이트 직전 DB 로)
 ```
 
-관리자 해시, 서버 측 세션, 감사 기록과 롤백 상태는 소스와 분리됩니다. 설치를 다시 실행해도 기존 DB와 설정을 초기화하지 않습니다. Git이 로컬 변경 때문에 업데이트를 거부하면 `git status`로 확인하고 수정한 파일을 먼저 보존하세요.
+새 버전이 시작되지 않거나 관리자·서버 정보가 사라지면 자동으로 이전 버전과 업데이트 직전 DB 로 돌아갑니다. root 헬퍼 갱신이 필요하면 명령을 안내만 하고 실행하지 않습니다. SHA-256 은 내려받은 파일이 릴리스와 같은지 확인할 뿐 배포자 서명은 아닙니다. 지원 범위와 수동 복구는 [업그레이드 문서](docs/UPGRADE.md)에 있습니다.
 
 ## 기능 전체 목록
 
@@ -204,16 +224,48 @@ sudo bash scripts/setup-privileged.sh
 | 로그 | journalctl 필터(유닛, 심각도, 기간, 정규식, 커널, 부팅), 실시간, /var/log 파일 |
 | 패키지 | 설치 목록·검색·업데이트, 설치/제거/업그레이드(apt-get) |
 | 작업 스케줄러 | 사용자 crontab 편집(시각적 빌더 + 사람이 읽는 설명 + 다음 실행 시각), 시스템 cron, systemd 타이머 |
-| 스토리지 | lsblk 트리, 마운트, 이미지 파일·루프 장치, 포맷(이름 재입력 필요) |
+| 스토리지 | lsblk 트리, 파티션, 마운트·fstab, 이미지 파일·루프 장치, 포맷(이름 재입력 필요), RAID(mdadm)·LVM 구조도, 쿼터, 스왑 |
 | 암호화 | GPG 파일/폴더 대칭 암호화·복호화(검증 포함), LUKS 열기/닫기/생성/헤더 |
 | 압축 | zip, tar, gz, bz2, xz, 7z, **AES-256 ZIP**, **암호화 7z(파일 이름까지)**, 압축 수준, 내용 보기, 해제 |
 | 백업 | tar 백업 + SHA-256 + 매니페스트, 검증, 복원 |
 | 무결성 | 해시 계산, 기대 값 비교, 폴더 기준선 생성·확인 |
 | 명령어 가이드 | LAC 가 쓰는 모든 명령어의 옵션·예시와, 그 명령을 쓰는 LAC 작업 |
 | 감사 이력 | 모든 작업의 실행자·명령·종료 코드·검증 결과, 필터, JSON 내보내기 |
-| 웹 터미널 | xterm.js + PTY. 비밀번호 재확인 후 LAC 계정으로 실행 (root 셸 아님) |
+| 웹 터미널 | xterm.js + PTY. 비밀번호 재확인 후 LAC 계정으로 실행 (root 셸 아님), 원격 서버는 SSH |
+| 토폴로지 | 서버·서비스 관계와 실제 통신 확인 결과(WEB → WAS → DB), 설정상 관계와 검증된 연결 구분 |
+| 인프라 서비스 | SSH/SFTP, DNS(BIND9), DHCP, 시간 동기화, NFS, Samba, Nginx/Apache, Tomcat, MariaDB |
+| 커널과 시간 | sysctl(실행 값과 부팅 시 적용 파일 비교, 영구 설정), 시간대(timedatectl) |
+| 보안·신뢰 | 마지막 보안 평가의 10개 영역 결과·발견 사항·잔여 위험·미검사 항목, 실행 빌드 무결성 비교(읽기 전용) |
 
 화면은 한국어/영어, 라이트/다크 테마를 지원하며 좁은 화면에서도 동작합니다.
+
+### 원격 서버 관리
+
+`서버` 화면에서 다른 Linux 서버를 등록하고, LAC 전용 SSH 키를 서버에 등록(`ssh-copy-id`)한 뒤 호스트 키 지문을 서버
+콘솔에서 비교해 신뢰하면, 연결 테스트(SSH 공개키 인증 · 비밀번호 없는 sudo 여부 · Ansible ping · 실제 OS/CPU/메모리/디스크)를
+거쳐 사이드바의 서버 카드에서 관리 대상을 바꿀 수 있습니다. 대시보드부터 스토리지·인프라 서비스·웹 터미널까지 모든 관리 화면이
+선택한 서버를 대상으로 동작하며, 조회와 검증은 그 서버에서 SSH 로, 변경은 Ansible 모듈로 실행됩니다. 원격 실행 방식이 없는
+개별 작업은 실행하지 않고 "지원하지 않음"으로 표시합니다(로컬로 대신 실행하지 않음). Ansible 은 `./install.sh --with-ansible`
+로 별도 가상환경에 설치합니다. 실제 원격 검증은 노드 1대(DB-01)에서 수행했고, 여러 서버가 필요한 시나리오(DNS 보조 서버,
+NFS/Samba 클라이언트, 일괄 작업)는 아직 검증 전입니다 — [현황](PROJECT_STATUS.md), [검증 기록](VERIFICATION.md).
+
+### 문서
+
+- [설치](docs/INSTALLATION.md) · [업그레이드와 롤백](docs/UPGRADE.md) · [배포와 운영](docs/DEPLOYMENT.md) · [문제 해결](TROUBLESHOOTING.md)
+- [변경 이력](CHANGELOG.md) — 버전별 검증 범위·미검증 항목·제한 사항
+- [강사용 사용 가이드](docs/INSTRUCTOR_GUIDE.md) — 수업 전 준비, 화면 활용, 위험 작업 주의, 오류 진단
+- [수업 피드백 기록](docs/CLASSROOM_FEEDBACK.md) — 수업 중 발견한 문제를 남기는 양식
+- [Security & Trust](docs/SECURITY_AND_TRUST.md) — 보안 검사 결과(화면: 학습과 감사 → 보안·신뢰). 공식 인증이 아닙니다.
+- [보안 문제 신고](SECURITY.md)
+
+![보안·신뢰 화면: 평가 정보, 10개 검증 영역(PASS 10과 함께 수용 위험·미검사·차단 항목 개수), 위험도별 발견 사항](docs/screenshots/security.png)
+
+## 지원 환경과 제한
+
+- **공식 지원(검증됨)**: 관리 서버 Ubuntu 22.04 LTS x86_64, Python 3.10, 관리 대상 Ubuntu 22.04. 다른 배포판·버전은 설치를 막고(`--unsupported-os` 로만 진행) 지원한다고 표시하지 않습니다.
+- **권한**: 웹과 TUI 는 일반 사용자로 실행합니다. 시스템 변경은 root 소유 헬퍼(sudo 규칙 1개), 원격 서버는 그 서버 계정의 비밀번호 없는 sudo 가 필요합니다.
+- **원격 관리**: SSH 공개키 인증 + 호스트 키 지문 확인 후 신뢰(자동 신뢰 없음), 변경은 Ansible(ansible-core 2.17, 별도 가상환경).
+- **미검증**: 여러 노드가 필요한 시나리오(DNS 보조 서버, NFS/Samba 클라이언트, 일괄 작업), 재부팅 후 설정 유지, 실제 프로젝터·스크린 리더. 목록과 검증 조건은 [변경 이력](CHANGELOG.md)에 있습니다.
 
 ## 오류 해결과 제한 사항
 
@@ -221,7 +273,11 @@ sudo bash scripts/setup-privileged.sh
 - **서버가 열리지 않을 때** — 터미널의 첫 오류와 실제 접속 주소를 확인하세요. `ss -ltn`으로 포트를 확인할 수 있습니다. VM 밖에서는 SSH 터널을 사용하세요. 외부 인터페이스 바인딩은 실행 단계에서 차단합니다.
 - **권한 필요 메시지** — 헬퍼 설치와 코어 버전을 확인하세요. 업데이트 후 버전이 다르면 위의 헬퍼 설치 단계를 다시 실행하세요. UFW, NetworkManager, systemd 등은 해당 OS 도구와 서비스가 사용 가능해야 합니다.
 - **민감정보** — 비밀번호는 scrypt 해시로 저장하고 세션 쿠키는 HttpOnly·SameSite=Strict를 사용합니다. 감사 DB와 백업에는 계정명, 파일 경로 및 명령 출력이 포함될 수 있으므로 공유 전에 내용을 검토하세요.
-- **검증 범위** — 지원·검증 대상은 Ubuntu 22.04 Desktop입니다. 패키지 설치·제거와 일부 방화벽 변경은 실제 재검증이 남아 있습니다. 기능별 검증 범위와 관찰값은 [현황](PROJECT_STATUS.md)과 [검증 기록](VERIFICATION.md)에 있습니다.
+- **검증 범위** — 지원·검증 대상은 Ubuntu 22.04입니다. 다중 노드 시나리오, 재부팅 후 설정 유지, 실제 프로젝터·스마트폰·스크린 리더는 아직 검증 전입니다([변경 이력](CHANGELOG.md)). 기능별 검증 범위와 관찰값은 [현황](PROJECT_STATUS.md)과 [검증 기록](VERIFICATION.md)에 있습니다.
+
+## 라이선스
+
+[Apache License 2.0](LICENSE). 포함된 서드파티 구성 요소(xterm.js, JetBrains Mono, Pretendard)는 각자의 라이선스를 따릅니다 — [NOTICE](NOTICE).
 
 ## 개발과 브랜드
 

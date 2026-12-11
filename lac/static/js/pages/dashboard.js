@@ -89,7 +89,7 @@ export async function render(root, ctx) {
     netChart.set([hist.map(p => p.rx), hist.map(p => p.tx)]);
     netSpark.set([hist.map(p => p.rx), hist.map(p => p.tx)]);
     const i = d.info;
-    clear(heroTop, h('span.badge.ok', h('span.dot.ok'), t('dash.live')), h('span', i.os));
+    clear(heroTop, h('span.badge.ok', h('span.dot.ok'), t('dash.live')), ctx.target ? h('span.badge.accent', icon('globe', 'sm'), `ssh ${ctx.target.user}@${ctx.target.host}`) : null, h('span', i.os));
     heroTitle.textContent = i.hostname;
     clear(heroMeta, h('span', icon('cpu'), `${i.cores} ${t('cores')} · ${i.cpu_model}`), h('span', icon('layers'), `${i.kernel} · ${i.arch}`),
       h('span', icon('clock'), t('dash.uptime'), ' ', h('b', { id: 'uptime' }, fmt.dur(d.uptime))), i.virtualization ? h('span', icon('server'), i.virtualization) : null);
@@ -120,7 +120,7 @@ export async function render(root, ctx) {
     const hs = ctx.meta.helper;
     const checks = [[p.cpu <= 90, 'dash.check_cpu', t('sum.cpu_high')], [p.mem <= 90, 'dash.check_mem', t('sum.mem_high')],
       [!full90.length, 'dash.check_disk', full90.map(x => t('sum.disk_high', { m: x.target, p: x.percent })).join(', ')],
-      [!failed.length, 'dash.check_svc', failed.map(s => t('sum.svc_failed', { u: s.unit })).join(', ')], [hs.usable && hs.current, 'dash.check_helper', t('sum.helper')]];
+      [!failed.length, 'dash.check_svc', failed.map(s => t('sum.svc_failed', { u: s.unit })).join(', ')], ctx.target ? null : [hs.usable && hs.current, 'dash.check_helper', t('sum.helper')]].filter(Boolean);
     clear(sumBox, checks.map(([ok, k, bad]) => h('div.health-item', icon(ok ? 'check' : 'alert', ok ? 'ok' : 'warn'), h('span', ok ? t(k) : bad))));
   }
   let last = 0;

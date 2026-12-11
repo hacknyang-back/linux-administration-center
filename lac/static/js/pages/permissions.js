@@ -108,6 +108,7 @@ export async function render(root, ctx) {
       card(t('perm.ownership'), h('div',
         h('div.form-grid', h('div.field', h('label', t('owner')), ownerSel), h('div.field', h('label', t('group')), groupSel)),
         h('div.row', h('span.small.muted', { style: { flex: 1 } }, t('perm.owner_help')), h('button.btn.primary', { onclick: applyOwner }, icon('check', 'sm'), 'chown / chgrp'))), { iconName: 'user' }),
+      e.acl_entries ? aclCard(e, isDir) : null,
       card(t('details'), h('div',
         h('pre.code.plain.small', e.ls_output || ''),
         e.stat_output ? h('details', h('summary.small', 'stat'), h('pre.code.plain', e.stat_output)) : null,
@@ -119,6 +120,26 @@ export async function render(root, ctx) {
           } }, icon('edit', 'sm'), t('rename')),
           h('button.btn.sm.danger', { onclick: async () => { const r = await runAction({ action: 'file.delete', title: `${t('delete')}: ${e.name}`, iconName: 'trash', fixed: { path: e.path }, submitLabel: t('delete') }); if (r && r.status === 'success') ex.refresh(); } },
             icon('trash', 'sm'), t('delete')))), { iconName: 'info' }));
+  }
+
+  function aclCard(e, isDir) {
+    const rows = e.acl_entries, named = rows.filter(r => r.name), hasExt = named.length || rows.some(r => r.tag === 'mask') || rows.some(r => r.scope === 'default');
+    const label = r => (r.scope === 'default' ? 'default:' : '') + `${r.tag}:${r.name}`;
+    const who = r => r.tag === 'user' ? (r.name || `${e.owner} (${t('owner')})`) : r.tag === 'group' ? (r.name || `${e.group} (${t('group')})`) : r.tag === 'mask' ? 'mask' : t('acl.other');
+    const add = () => runAction({ action: 'acl.set', title: `setfacl -m: ${e.name}`, iconName: 'key', fixed: { path: e.path },
+      values: { tag: 'user', name: '', perms: 'rx', default: false },
+      fields: [{ name: 'tag', label: t('acl.tag'), type: 'select', options: ['user', 'group', 'mask', 'other'].map(x => ({ value: x, label: x })) },
+        { name: 'name', label: t('acl.name') }, { name: 'perms', label: t('acl.perms') }, ...(isDir ? [{ name: 'default', label: t('acl.default'), type: 'checkbox' }] : [])] });
+    const table = scope => { const list = rows.filter(r => r.scope === scope); if (!list.length) return null;
+      return h('div', h('div.vol-h', scope === 'default' ? t('acl.defaults') : t('acl.access')), h('table.acl', h('tbody', list.map(r => h('tr', { class: r.effective !== r.perms ? 'masked' : '' },
+        h('td.mono', label(r)), h('td', who(r)), h('td.mono', r.perms), h('td.mono', r.effective !== r.perms ? h('span.badge.warn', `${t('acl.effective')} ${r.effective}`) : ''),
+        h('td', r.name ? h('button.btn.sm', { onclick: () => runAction({ action: 'acl.remove', title: `setfacl -x ${label(r)}`, iconName: 'x',
+          fixed: { path: e.path, tag: r.tag, name: r.name, default: r.scope === 'default' } }) }, t('acl.remove')) : ''))))));
+    };
+    return card('ACL', h('div.stack', { style: { gap: '8px' } }, h('p.tiny.muted', t('acl.help')),
+      hasExt ? null : h('div.small.muted', t('acl.none')), table('access'), table('default')),
+      { iconName: 'shield', actions: [h('button.btn.sm.primary', { onclick: add }, icon('plus', 'sm'), t('acl.add')),
+        hasExt ? h('button.btn.sm', { onclick: () => runAction({ action: 'acl.clear', title: `setfacl -b: ${e.name}`, iconName: 'x', fixed: { path: e.path } }) }, t('acl.clear')) : null] });
   }
 
   function bulkPanel(sel) {

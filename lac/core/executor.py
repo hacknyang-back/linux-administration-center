@@ -141,6 +141,9 @@ class LocalExecutor:
     def exists(self, path: str) -> bool:
         return os.path.lexists(path)
 
+    def realpath(self, path: str) -> str:
+        return os.path.realpath(path)
+
     def is_dir(self, path: str) -> bool:
         return os.path.isdir(path)
 

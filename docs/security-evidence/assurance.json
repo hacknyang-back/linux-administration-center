@@ -1,0 +1,565 @@
+{
+ "schema": 1,
+ "product": "HackNyang Linux Administration Center (LAC)",
+ "assessed_at": "2026-12-11",
+ "assessor": [
+  "Project owner with Claude Code (Opus 5.5) as developer-assessor — not an independent third party",
+  "프로젝트 소유자 + 개발 평가자 Claude Code(Opus 5.5) — 독립된 제3자 평가 아님"
+ ],
+ "environment": [
+  "Ubuntu 22.04 manager (VMware), remote node DB-01 (Ubuntu 22.04), throwaway LAC instances with synthetic data. The 10 areas were assessed on commit 55a515a. Release v1.0.1 (files hashed at bdbe2a0) changes lac/ only in the Security page label (assessed vs hashed commit) and adds install/update tooling outside lac/; for it SAST, SCA and secret scanning (incl. Git history) were re-run in full, plus pytest and the browser audit of every page. DAST, malware, traffic and strace results are those of 55a515a.",
+  "Ubuntu 22.04 관리 서버(VMware), 원격 노드 DB-01(Ubuntu 22.04), 합성 데이터를 쓰는 격리 LAC 인스턴스. 10개 영역은 커밋 55a515a 에서 평가했습니다. 릴리스 v1.0.1(해시 기준 bdbe2a0)은 lac/ 에서 보안 화면의 표시(평가 커밋과 해시 기준 커밋 구분)만 바꾸고 lac/ 밖에 설치·업데이트 도구를 추가했으며, 이에 대해 SAST·SCA·비밀정보 검사(Git 이력 포함)를 전체 재실행하고 pytest 와 전체 화면 브라우저 점검을 수행했습니다. DAST·악성코드·네트워크·strace 결과는 55a515a 의 것입니다."
+ ],
+ "disclaimer": [
+  "These results describe what was tested, with which tools, on the build below. They are not a certification and do not guarantee the absence of vulnerabilities.",
+  "이 결과는 아래 빌드에서 어떤 도구로 무엇을 검사했는지를 나타냅니다. 공식 인증이 아니며 취약점이 없음을 보장하지 않습니다."
+ ],
+ "areas": [
+  {
+   "id": "01",
+   "key": "sast",
+   "name": [
+    "Static application security testing",
+    "정적 분석 (SAST)"
+   ],
+   "tools": [
+    [
+     "Bandit",
+     "1.9.4"
+    ],
+    [
+     "Semgrep",
+     "1.189.0"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "lac/ and scripts/ (Python, JS, shell); Semgrep registry packs p/python, p/security-audit, p/javascript, p/owasp-top-ten plus 8 LAC rules. Excluded: docs/, lac/static/vendor (third-party xterm.js).",
+    "lac/·scripts/ (Python·JS·셸). Semgrep 공식 규칙 p/python·p/security-audit·p/javascript·p/owasp-top-ten + LAC 전용 규칙 8개. 제외: docs/, lac/static/vendor(외부 xterm.js)."
+   ],
+   "result": [
+    "Bandit 137 → 155 hits (new security scripts), Semgrep registry 0, LAC rules 7 → 6. Every hit reviewed in code: fixed or documented as false positive (fixed argv lists, validated SQL identifiers, CSSOM styles). One latent HTML sink removed.",
+    "Bandit 137 → 155건(보안 스크립트 추가분), Semgrep 공식 0건, LAC 규칙 7 → 6건. 모든 탐지를 코드에서 확인해 수정하거나 오탐 근거를 기록(고정 argv, 검증된 SQL 식별자, CSSOM 스타일). 잠재 HTML 삽입 경로 1건 제거."
+   ],
+   "limits": [
+    "Static rules cannot prove absence of logic flaws; those are covered by areas 09 and 10.",
+    "정적 규칙은 논리 결함의 부재를 증명하지 못하며, 이는 09·10 영역에서 확인합니다."
+   ]
+  },
+  {
+   "id": "02",
+   "key": "sca",
+   "name": [
+    "Software composition analysis",
+    "의존성 분석 (SCA)"
+   ],
+   "tools": [
+    [
+     "pip-audit",
+     "2.10.1"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Installed packages of .venv (52, the web app) and .venv-ansible (12, the remote engine), direct and transitive.",
+    "설치된 .venv(52개, 웹 앱)와 .venv-ansible(12개, 원격 엔진) 패키지 — 직접·전이 의존성."
+   ],
+   "result": [
+    "Web app: 0 known vulnerabilities after upgrading pip/setuptools. Ansible venv: 1 advisory in ansible-core 2.17.14 (PYSEC-2026-3458) — affects ansible-galaxy only, which LAC never runs; the fixed release needs Python ≥ 3.11. Recorded as accepted risk.",
+    "웹 앱: pip/setuptools 갱신 후 알려진 취약점 0건. Ansible 환경: ansible-core 2.17.14 권고 1건(PYSEC-2026-3458) — LAC 가 실행하지 않는 ansible-galaxy 에만 해당하며 수정 버전은 Python 3.11 이상 필요. 수용된 위험으로 기록."
+   ],
+   "limits": [
+    "System (apt) packages of the managed servers are outside this scan.",
+    "관리 대상 서버의 시스템(apt) 패키지는 이 검사 범위 밖입니다."
+   ]
+  },
+  {
+   "id": "03",
+   "key": "secrets",
+   "name": [
+    "Secret scanning",
+    "비밀정보 노출 검사"
+   ],
+   "tools": [
+    [
+     "Gitleaks",
+     "8.30.1"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "All Git history (every commit) and the working tree.",
+    "전체 Git 이력(모든 커밋)과 작업 트리."
+   ],
+   "result": [
+    "No real secret found. One hit is a false positive inside the vendored xterm.js. SSH keys, the admin database and session secrets live outside the repository (mode 600/700).",
+    "실제 비밀정보 없음. 1건은 외부 xterm.js 내부의 오탐. SSH 키·관리자 DB·세션 비밀은 저장소 밖에 있으며 권한 600/700."
+   ],
+   "limits": [
+    "Pattern-based; an unusual custom secret format could be missed.",
+    "패턴 기반이므로 특이한 형식의 비밀은 놓칠 수 있습니다."
+   ]
+  },
+  {
+   "id": "04",
+   "key": "dast",
+   "name": [
+    "Dynamic application security testing",
+    "동적 분석 (DAST)"
+   ],
+   "tools": [
+    [
+     "OWASP ZAP",
+     "2.17.0"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Throwaway LAC instance (synthetic admin, no root helper, no servers) on 127.0.0.1. Authenticated seeding of all 62 GET API routes, spider, passive scan, active scan of GET parameters. State-changing endpoints were excluded and are covered by the area 10 tests.",
+    "격리된 LAC 테스트 인스턴스(합성 관리자, root 헬퍼 없음, 서버 없음, 127.0.0.1). 인증된 상태로 GET API 62개 전체 + 스파이더 + 수동 스캔 + GET 매개변수 능동 스캔. 상태를 바꾸는 엔드포인트는 제외하고 10 영역 테스트로 검증."
+   ],
+   "result": [
+    "Fixed: CSP lacked form-action (directive without fallback). Accepted: style-src 'unsafe-inline' (required by xterm.js; script-src stays strict). False positive: 'path traversal' on the file browser, whose purpose is listing paths for the logged-in administrator. Informational: private IPs and timestamps are management data.",
+    "수정: CSP 에 form-action 누락(기본값 상속이 없는 지시어). 수용: style-src 'unsafe-inline'(xterm.js 필요, script-src 는 엄격 유지). 오탐: 파일 탐색기의 '경로 이동' — 로그인한 관리자에게 경로를 보여주는 것이 기능. 정보: 사설 IP·타임스탬프는 관리 데이터."
+   ],
+   "limits": [
+    "POST/DELETE endpoints were not actively scanned (destructive by nature); WebSocket terminal traffic is not scanned by ZAP.",
+    "POST/DELETE 엔드포인트는 능동 스캔하지 않음(본질적으로 변경 작업). 웹 터미널 WebSocket 은 ZAP 검사 대상 아님."
+   ]
+  },
+  {
+   "id": "05",
+   "key": "malware",
+   "name": [
+    "Malware scanning",
+    "악성코드 검사"
+   ],
+   "tools": [
+    [
+     "ClamAV",
+     "1.5.5 (daily 28207, signatures verified)"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Release content (git archive of HEAD, 238 files), working tree (332 files), both Python virtual environments (9,615 files).",
+    "릴리스 내용(HEAD 의 git archive, 238개), 작업 트리(332개), Python 가상환경 2개(9,615개)."
+   ],
+   "result": [
+    "0 detections. The engine detected the harmless EICAR test file in a throwaway folder (self-test).",
+    "탐지 0건. 격리 폴더의 무해한 EICAR 테스트 파일은 정상 탐지(자체 점검)."
+   ],
+   "limits": [
+    "Signature scanning cannot detect unknown malware.",
+    "시그니처 검사는 알려지지 않은 악성코드를 탐지할 수 없습니다."
+   ]
+  },
+  {
+   "id": "06",
+   "key": "network",
+   "name": [
+    "Network traffic verification",
+    "네트워크 동작 검사"
+   ],
+   "tools": [
+    [
+     "TShark",
+     "3.6.2"
+    ],
+    [
+     "strace (connect)",
+     "5.16"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Loopback port of a throwaway instance (login, pages, terminal ticket, logout) and manager ↔ DB-01 during an SSH read and the Ansible connection test.",
+    "테스트 인스턴스 루프백 포트(로그인·조회·터미널 티켓·로그아웃)와 SSH 조회·Ansible 연결 테스트 중 관리 서버 ↔ DB-01."
+   ],
+   "result": [
+    "Manager ↔ DB-01 used only SSH on port 22 (encrypted; no command output in clear). The LAC process tree opened no outbound TCP/UDP connection of its own. On loopback the login is plain HTTP by design (bound to 127.0.0.1); remote access is through Tailscale Serve HTTPS. Session cookie: HttpOnly, SameSite=Strict.",
+    "관리 서버 ↔ DB-01 은 22번 SSH 만 사용(암호화, 명령 출력 평문 없음). LAC 프로세스는 자체 외부 TCP/UDP 연결을 만들지 않음. 루프백 로그인은 설계상 평문 HTTP(127.0.0.1 전용)이며 원격 접속은 Tailscale Serve HTTPS. 세션 쿠키 HttpOnly·SameSite=Strict."
+   ],
+   "limits": [
+    "The Tailscale Serve HTTPS path was not captured in this run.",
+    "이번 검사에서 Tailscale Serve HTTPS 경로는 캡처하지 않았습니다."
+   ]
+  },
+  {
+   "id": "07",
+   "key": "runtime",
+   "name": [
+    "Runtime behaviour verification",
+    "실행 행위 검사"
+   ],
+   "tools": [
+    [
+     "strace",
+     "5.16"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Throwaway instance: ZIP-AES and 7z-AES archive, extract, GPG encrypt/decrypt (including a wrong passphrase), chmod, backup, user creation through the helper. Root side: the installed helper creating and deleting a test account (run by the owner with sudo).",
+    "테스트 인스턴스: ZIP-AES·7z-AES 압축·해제, GPG 암·복호화(잘못된 암호 포함), chmod, 백업, 헬퍼를 통한 사용자 생성. root 측: 설치된 헬퍼가 테스트 계정 생성·삭제(소유자가 sudo 로 실행)."
+   ],
+   "result": [
+    "Secrets (unique markers) never appeared in argv, environment, file names or any stored file (DB, audit, sessions, server log). No shell was spawned by LAC. Temporary files were removed, also after a failure. Root is reached only as `sudo -n /usr/local/libexec/lac/lac-helper` with no arguments.",
+    "비밀값(고유 표식)은 argv·환경변수·파일명·저장 파일(DB·감사·세션·서버 로그) 어디에도 나타나지 않음. LAC 가 셸을 실행하지 않음. 임시 파일은 실패 시에도 삭제. root 는 인수 없는 `sudo -n /usr/local/libexec/lac/lac-helper` 로만 진입."
+   ],
+   "limits": [
+    "Commands run on DB-01 itself were not traced.",
+    "DB-01 내부에서 실행된 명령은 추적하지 않았습니다."
+   ]
+  },
+  {
+   "id": "08",
+   "key": "integrity",
+   "name": [
+    "File & release integrity",
+    "파일·릴리스 무결성"
+   ],
+   "tools": [
+    [
+     "sha256sum (GNU coreutils)",
+     "8.32"
+    ],
+    [
+     "Python hashlib",
+     "3.10"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "Every Git-tracked program file except docs/ and top-level *.md, at the assessed commit; plus a fingerprint of lac/ that the running server compares with itself.",
+    "평가 커밋의 Git 추적 프로그램 파일 전체(docs/·최상위 *.md 제외) + 실행 중인 서버가 자신과 비교하는 lac/ 지문."
+   ],
+   "result": [
+    "SHA256SUMS written for the assessed commit and verified again; this page shows whether the running build still matches.",
+    "평가 커밋의 SHA256SUMS 를 작성하고 재검증. 이 화면에서 현재 실행 빌드의 일치 여부를 표시."
+   ],
+   "limits": [
+    "A hash proves sameness, not safety or origin.",
+    "해시는 동일성만 증명하며 안전성이나 출처를 증명하지 않습니다."
+   ]
+  },
+  {
+   "id": "09",
+   "key": "input",
+   "name": [
+    "Input validation & injection resistance",
+    "입력 검증·삽입 공격 내성"
+   ],
+   "tools": [
+    [
+     "pytest",
+     "9.2.0"
+    ],
+    [
+     "LAC validator fuzzer",
+     "scripts/security"
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "All 279 validated text/path/list parameters of 186 actions × 28 hostile values (options, shell metacharacters, traversal, control characters, long input, Unicode/bidi, HTML, globs), symlink paths, archive extraction (zip slip, symlink members) in 4 formats, local and on DB-01.",
+    "186개 작업의 검증 매개변수 279개 × 공격 값 28종(옵션·셸 메타문자·경로 이동·제어문자·긴 입력·유니코드/bidi·HTML·글롭), 심볼릭 링크 경로, 4개 형식의 압축 해제(zip slip·링크 멤버) — 로컬과 DB-01."
+   ],
+   "result": [
+    "4 real issues fixed (symlink bypass of protected paths, option injection into mount and ufw, control characters in names). Every accepted value was reviewed against how it is passed (argv position, `--`). No crash.",
+    "실제 문제 4건 수정(보호 경로 심볼릭 링크 우회, mount·ufw 옵션 삽입, 이름의 제어문자). 허용된 값은 전달 방식(argv 위치, `--`)과 대조해 검토. 충돌 없음."
+   ],
+   "limits": [
+    "A path can still change between the check and its use (race); see residual risks.",
+    "검사와 사용 사이에 경로가 바뀌는 경쟁 조건은 남아 있습니다 — 잔여 위험 참고."
+   ]
+  },
+  {
+   "id": "10",
+   "key": "access",
+   "name": [
+    "Authentication, authorization & access control",
+    "인증·인가·접근 통제"
+   ],
+   "tools": [
+    [
+     "pytest",
+     "9.2.0"
+    ],
+    [
+     "httpx / curl",
+     ""
+    ],
+    [
+     "sudo + root helper probes",
+     ""
+    ]
+   ],
+   "status": "PASS",
+   "scope": [
+    "All 84 API routes (session, CSRF, target header), cookies, logout, setup, login enumeration, idle expiry, password change, error bodies, terminal ticket + WebSocket origin; root helper allow-list, argument rejection, guard re-evaluation, version gate; SSH host-key trust and change on a real sshd; audit storage.",
+    "API 84개 전체(세션·CSRF·대상 헤더), 쿠키, 로그아웃, 초기 설정, 로그인 계정 추측, 유휴 만료, 비밀번호 변경, 오류 본문, 터미널 티켓·WebSocket Origin; root 헬퍼 허용 목록·인수 거부·가드 재평가·버전 차단; 실제 sshd 의 호스트 키 신뢰·변경; 감사 저장소."
+   ],
+   "result": [
+    "Two issues fixed: an outdated root helper still ran old checks (now refused), and the symlink bypass (also area 09). A changed SSH host key blocks every remote read. All other checks passed.",
+    "2건 수정: 구버전 root 헬퍼가 이전 검사로 계속 실행되던 문제(이제 거부)와 심볼릭 링크 우회(09 영역). SSH 호스트 키가 바뀌면 모든 원격 조회가 차단됨. 나머지 검사 통과."
+   ],
+   "limits": [
+    "LAC has a single administrator role, so multi-role authorization is not applicable. The audit database can be modified by the same OS account (root actions are also written to the root-owned journal).",
+    "LAC 는 관리자 단일 역할이라 다중 역할 인가는 해당 없음. 감사 DB 는 같은 OS 계정이 수정할 수 있음(root 작업은 root 소유 저널에도 기록)."
+   ]
+  }
+ ],
+ "findings": [
+  {
+   "id": "SEC-01",
+   "severity": "High",
+   "component": "Path guards / root helper",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Symbolic link bypassed protected-path checks",
+    "심볼릭 링크로 보호 경로 검사 우회"
+   ],
+   "detail": [
+    "Guards compared only the path as typed; the root helper then followed a link to a protected file. Now every action resolves the real path on the target machine and refuses links into protected paths. Retested: unit tests (fail before / pass after), installed helper code, DB-01, privileged regression.",
+    "가드가 입력된 경로만 비교했고 root 헬퍼는 링크를 따라 보호 파일에 작용했습니다. 이제 모든 작업이 대상 서버에서 실제 경로를 해석해 보호 경로로 향하는 링크를 거부합니다. 재검사: 단위 테스트(수정 전 실패/후 통과), 설치된 헬퍼 코드, DB-01, 권한 회귀."
+   ],
+   "fixed_in": "e4b620a"
+  },
+  {
+   "id": "SEC-02",
+   "severity": "Medium",
+   "component": "NFS mount / exports",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Option injection through NFS server and client names",
+    "NFS 서버·클라이언트 이름을 통한 옵션 삽입"
+   ],
+   "detail": [
+    "A value starting with '-' was accepted and reached mount as an option. Validators now require a host name or address that cannot start with '-'.",
+    "'-' 로 시작하는 값이 허용되어 mount 옵션으로 전달될 수 있었습니다. 이제 '-' 로 시작할 수 없는 호스트명·주소만 허용합니다."
+   ],
+   "fixed_in": "e4b620a"
+  },
+  {
+   "id": "SEC-03",
+   "severity": "Medium",
+   "component": "Firewall (ufw)",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Option injection through the firewall rule comment",
+    "방화벽 규칙 설명을 통한 옵션 삽입"
+   ],
+   "detail": [
+    "ufw reads certain options from any argument position; a comment could carry one. Comments are now plain text that cannot start with '-'.",
+    "ufw 는 일부 옵션을 인수 위치와 무관하게 읽어 설명에 옵션을 담을 수 있었습니다. 이제 '-' 로 시작할 수 없는 일반 텍스트만 허용합니다."
+   ],
+   "fixed_in": "e4b620a"
+  },
+  {
+   "id": "SEC-04",
+   "severity": "Low",
+   "component": "Users / Samba / archives",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Control characters accepted in names and comments",
+    "이름·설명에 제어문자 허용"
+   ],
+   "detail": [
+    "Carriage return and escape characters could alter terminal and log output. All control characters are now rejected.",
+    "CR·ESC 문자로 터미널·로그 출력을 바꿀 수 있었습니다. 이제 모든 제어문자를 거부합니다."
+   ],
+   "fixed_in": "e4b620a"
+  },
+  {
+   "id": "SEC-05",
+   "severity": "Medium",
+   "component": "Runner ↔ root helper",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Outdated root helper kept running old checks",
+    "구버전 root 헬퍼가 이전 검사로 계속 실행"
+   ],
+   "detail": [
+    "A version mismatch was only displayed. LAC now refuses root actions until the helper is reinstalled; an armed automatic rollback may still revert.",
+    "버전 불일치를 표시만 했습니다. 이제 헬퍼를 재설치할 때까지 root 작업을 거부하며, 예약된 자동 롤백만 되돌리기를 허용합니다."
+   ],
+   "fixed_in": "6904f87"
+  },
+  {
+   "id": "SEC-06",
+   "severity": "Low",
+   "component": "Web security headers",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Content-Security-Policy without form-action",
+    "CSP 에 form-action 누락"
+   ],
+   "detail": [
+    "Found by ZAP. form-action does not inherit default-src; it is now 'self'. ZAP rescan no longer reports it.",
+    "ZAP 에서 발견. form-action 은 default-src 를 상속하지 않으므로 'self' 로 지정했고 재스캔에서 사라졌습니다."
+   ],
+   "fixed_in": "cbe81f5"
+  },
+  {
+   "id": "SEC-07",
+   "severity": "Informational",
+   "component": "Web UI",
+   "state": "fixed",
+   "retest": "PASS",
+   "title": [
+    "Unused raw-HTML option in the element helper",
+    "요소 생성 함수의 미사용 HTML 옵션"
+   ],
+   "detail": [
+    "No caller used it, but it was a latent HTML injection path. Removed.",
+    "호출하는 곳은 없었지만 잠재적 HTML 삽입 경로였으므로 제거했습니다."
+   ],
+   "fixed_in": "e4b620a"
+  }
+ ],
+ "residual": [
+  {
+   "id": "R-01",
+   "severity": "Low",
+   "state": "ACCEPTED RISK",
+   "title": [
+    "ansible-core 2.17.14 advisory (ansible-galaxy)",
+    "ansible-core 2.17.14 권고(ansible-galaxy)"
+   ],
+   "detail": [
+    "LAC never runs ansible-galaxy; the fixed release requires Python ≥ 3.11 (manager runs 3.10). Re-evaluate on a Python upgrade.",
+    "LAC 는 ansible-galaxy 를 실행하지 않으며 수정 버전은 Python 3.11 이상 필요(관리 서버 3.10). Python 업그레이드 시 재평가."
+   ]
+  },
+  {
+   "id": "R-02",
+   "severity": "Low",
+   "state": "ACCEPTED RISK",
+   "title": [
+    "CSP style-src 'unsafe-inline'",
+    "CSP style-src 'unsafe-inline'"
+   ],
+   "detail": [
+    "Needed by the terminal library; scripts remain restricted to 'self', so injected styles cannot run code.",
+    "터미널 라이브러리에 필요. 스크립트는 'self' 로 제한되어 삽입된 스타일이 코드를 실행할 수 없음."
+   ]
+  },
+  {
+   "id": "R-03",
+   "severity": "Low",
+   "state": "ACCEPTED RISK",
+   "title": [
+    "Audit database is not tamper-evident against the LAC OS account",
+    "감사 DB 가 LAC 실행 계정의 수정에 대해 변조 탐지 불가"
+   ],
+   "detail": [
+    "The DB is mode 600 for the account LAC runs as. Root actions are additionally logged by the helper to the root-owned system journal.",
+    "DB 는 LAC 실행 계정 전용(600). root 작업은 헬퍼가 root 소유 시스템 저널에도 기록."
+   ]
+  },
+  {
+   "id": "R-04",
+   "severity": "Low",
+   "state": "MITIGATED",
+   "title": [
+    "Path can change between check and use (race)",
+    "검사와 사용 사이의 경로 변경(경쟁 조건)"
+   ],
+   "detail": [
+    "A local user who controls a folder in the path could swap a link after the check. Real paths are resolved on the target and protected paths are denied; the remaining window is short.",
+    "경로 중간 폴더를 제어하는 로컬 사용자가 검사 후 링크를 바꿀 수 있음. 대상 서버에서 실제 경로를 해석하고 보호 경로는 거부하며, 남은 시간 창은 짧음."
+   ]
+  },
+  {
+   "id": "R-05",
+   "severity": "Informational",
+   "state": "ACCEPTED RISK",
+   "title": [
+    "Plain HTTP on 127.0.0.1",
+    "127.0.0.1 의 평문 HTTP"
+   ],
+   "detail": [
+    "The server binds to loopback only; remote access must go through Tailscale Serve HTTPS.",
+    "서버는 루프백에만 바인딩. 원격 접속은 Tailscale Serve HTTPS 로만."
+   ]
+  }
+ ],
+ "not_tested": [
+  {
+   "state": "NOT TESTED",
+   "title": [
+    "Active DAST of state-changing endpoints",
+    "상태 변경 엔드포인트의 능동 DAST"
+   ],
+   "reason": [
+    "Destructive by design; covered by session/CSRF/validation tests instead.",
+    "본질적으로 변경 작업이므로 세션·CSRF·검증 테스트로 대체."
+   ]
+  },
+  {
+   "state": "NOT TESTED",
+   "title": [
+    "Traffic over Tailscale Serve HTTPS",
+    "Tailscale Serve HTTPS 트래픽"
+   ],
+   "reason": [
+    "Not captured in this run.",
+    "이번 검사에서 캡처하지 않음."
+   ]
+  },
+  {
+   "state": "NOT TESTED",
+   "title": [
+    "Runtime trace on the managed server (DB-01)",
+    "관리 대상 서버(DB-01) 실행 추적"
+   ],
+   "reason": [
+    "Only the manager side was traced.",
+    "관리 서버 측만 추적."
+   ]
+  },
+  {
+   "state": "BLOCKED",
+   "title": [
+    "Multi-node scenarios (DB-02, DB-03)",
+    "다중 노드 시나리오(DB-02·DB-03)"
+   ],
+   "reason": [
+    "Only one remote node is registered.",
+    "등록된 원격 노드가 1대뿐."
+   ]
+  },
+  {
+   "state": "N/A",
+   "title": [
+    "Multi-role authorization",
+    "다중 역할 인가"
+   ],
+   "reason": [
+    "LAC has a single administrator role.",
+    "LAC 는 관리자 단일 역할."
+   ]
+  }
+ ],
+ "regression": {
+  "pytest": "v1.0.1: 157 passed (incl. update/extraction safety tests and the assessed-commit check); 55a515a: 154 passed",
+  "privileged": "78/78 targeted (users, ACL, firewall, quota, infra; helper fa40396c) + earlier 176/176 at be3062a",
+  "ui": "v1.0.1: every page/tab/drawer/form, 184 views (local 1366 ko, DB-01 390, DB-01 1440 dark, DB-01 1920) 0 issues; Security page 58 views 0 issues (55a515a)"
+ },
+ "helper_version": "fa40396c176aa124",
+ "integrity": {
+  "commit": "bdbe2a0b1e83d1ead8ef093368be1a32093be117a1efbe9e7bee4c24ad8cf62a",
+  "files": 203,
+  "sums_sha256": "625f0452f329d77a1306826babd3303455c8d574fbfda0dad8d6874ca073b7a6",
+  "lac_fingerprint": "ce9be8c2171c6f0b6e0423d4231b34c3c7392e6d92ae4707874d3af48d55719e"
+ },
+ "assessed_commit": "55a515a0c096031d80e54988a89c8d3bcef36cc928fd90ab3d7cd837c78392a5",
+ "release": "v1.0.1"
+}

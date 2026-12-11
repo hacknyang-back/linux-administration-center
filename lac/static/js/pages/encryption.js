@@ -5,8 +5,8 @@ import { runAction } from '../actions.js';
 import { explorer, pickPath } from '../files.js';
 
 addStrings({
-  'enc.desc': ['GPG symmetric encryption for files and folders (folders are packed with tar first), and LUKS disk encryption. Passphrases go through stdin (--passphrase-fd 0) and are never cached by gpg-agent.',
-    '파일과 폴더의 GPG 대칭 암호화(폴더는 먼저 tar 로 묶음)와 LUKS 디스크 암호화입니다. 패스프레이즈는 stdin(--passphrase-fd 0)으로 전달되며 gpg-agent 에 캐시되지 않습니다.'],
+  'enc.desc': ['GPG symmetric encryption for files and folders (folders are packed with tar first), and LUKS disk encryption. Passphrases go through stdin (--passphrase-fd 0) — on a remote server through a 0600 root file (--passphrase-file) that is deleted afterwards — never on a command line, and are not cached by gpg-agent.',
+    '파일과 폴더의 GPG 대칭 암호화(폴더는 먼저 tar 로 묶음)와 LUKS 디스크 암호화입니다. 패스프레이즈는 stdin(--passphrase-fd 0)으로 — 원격 서버에서는 작업 후 지워지는 root 전용 0600 파일(--passphrase-file)로 — 전달되며 명령줄에 나타나지 않고 gpg-agent 에 캐시되지 않습니다.'],
   'enc.gpg': ['GPG files', 'GPG 파일'], 'enc.luks': ['LUKS volumes', 'LUKS 볼륨'], 'enc.encrypt': ['Encrypt', '암호화'], 'enc.decrypt': ['Decrypt', '복호화'],
   'enc.passphrase': ['Passphrase', '패스프레이즈'], 'enc.cipher': ['Cipher', '암호 알고리즘'], 'enc.armor': ['ASCII armor (.asc text)', 'ASCII armor (.asc 텍스트)'],
   'enc.extract_tar': ['Unpack folder archives after decrypting', '복호화 후 폴더 아카이브 풀기'], 'enc.select': ['Select files or folders to encrypt, or a .gpg file to decrypt.', '암호화할 파일이나 폴더, 또는 복호화할 .gpg 파일을 선택하세요.'],

@@ -5,6 +5,7 @@ from .. import policy
 from .. import validators as V
 from ..queries import accounts as Q
 from ..registry import Action, Guard, Param, Step, T, register
+from ..remote import ansible_step, command_step
 from .common import check_contains, check_rc, csv_names
 
 
@@ -59,6 +60,9 @@ register(Action(
     plan=lambda a, ctx: [Step(["groupadd"] + (["-g", str(a["gid"])] if a["gid"] else []) + (["-r"] if a["system"] else [])
                               + ["--", a["group"]])]
     + ([Step(["gpasswd", "-M", ",".join(a["members"]), a["group"]], note=T("Set member list", "멤버 목록 설정"))] if a["members"] else []),
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.group", {"name": a["group"], "state": "present", "system": a["system"],
+                                                                       **({"gid": a["gid"]} if a["gid"] else {})}, become=True)]
+    + ([command_step(ctx, ["gpasswd", "-M", ",".join(a["members"]), a["group"]], become=True)] if a["members"] else []),
     verify=lambda a, ctx: [check_contains(T("Group exists", "그룹 존재 확인"), ["getent", "group", a["group"]], f"{a['group']}:")]
     + [check_contains(T(f"{m} is a member", f"{m} 멤버 확인"), ["id", "-nG", m], a["group"], word=True) for m in a["members"]],
 ))
@@ -82,6 +86,8 @@ register(Action(
             Param("new_name", validate=_new_group, label=T("New name", "새 이름")),
             Param("gid", kind="int", validate=lambda v, c: V.int_range(v, 1, 2**31 - 2, "gid"))],
     plan=_gmod_plan,
+    # ansible.builtin.group cannot rename, so the same groupmod argv runs through ansible.builtin.command
+    remote=lambda a, ctx: [command_step(ctx, st.argv, become=True) for st in _gmod_plan(a, ctx)],
     precheck=lambda a, ctx: None if _gmod_plan(a, ctx) else T("Nothing to change.", "변경할 내용이 없습니다."),
     verify=lambda a, ctx: [check_contains(T("Group entry", "그룹 항목 확인"), ["getent", "group", a["new_name"] or a["group"]],
                                           f"{a['new_name'] or a['group']}:{'x'}:{a['gid'] if a['gid'] else ''}")],
@@ -106,6 +112,7 @@ register(Action(
               "groupdel 로 그룹을 삭제합니다. 누군가의 기본 그룹이면 삭제할 수 없습니다."),
     params=[Param("group", required=True, validate=_existing_group)],
     plan=lambda a, ctx: [Step(["groupdel", "--", a["group"]])],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.group", {"name": a["group"], "state": "absent"}, become=True)],
     verify=lambda a, ctx: [check_rc(T("Group no longer resolves", "그룹이 더 이상 조회되지 않음"), ["getent", "group", a["group"]], ok=False)],
     guards=_gdel_guards,
 ))
@@ -141,6 +148,8 @@ register(Action(
     params=[Param("group", required=True, validate=_existing_group),
             Param("username", required=True, validate=_existing_user)],
     plan=lambda a, ctx: [Step(["gpasswd", "-a", a["username"], a["group"]])],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.user", {"name": a["username"], "groups": [a["group"]], "append": True},
+                                        become=True)],
     precheck=_add_precheck,
     verify=lambda a, ctx: [check_contains(T(f"id shows {a['group']}", f"id 에 {a['group']} 표시"), ["id", "-nG", a["username"]], a["group"], word=True),
                            check_contains(T("Listed in group database", "group 데이터베이스에 표시"), ["getent", "group", a["group"]], a["username"], word=True)],
@@ -167,6 +176,7 @@ register(Action(
     params=[Param("group", required=True, validate=_existing_group),
             Param("username", required=True, validate=_existing_user)],
     plan=lambda a, ctx: [Step(["gpasswd", "-d", a["username"], a["group"]])],
+    remote=lambda a, ctx: [command_step(ctx, ["gpasswd", "-d", a["username"], a["group"]], become=True)],
     precheck=_remove_precheck,
     verify=lambda a, ctx: [check_contains(T(f"id no longer shows {a['group']}", f"id 에 {a['group']} 없음"), ["id", "-nG", a["username"]], a["group"], present=False, word=True)],
     guards=lambda a, ctx: _member_guards(a, ctx, False),
@@ -181,6 +191,7 @@ register(Action(
     params=[Param("username", required=True, validate=_existing_user),
             Param("group", required=True, validate=_existing_group)],
     plan=lambda a, ctx: [Step(["usermod", "-g", a["group"], "--", a["username"]])],
+    remote=lambda a, ctx: [ansible_step(ctx, "ansible.builtin.user", {"name": a["username"], "group": a["group"]}, become=True)],
     precheck=lambda a, ctx: T("Already the primary group.", "이미 기본 그룹입니다.") if _primary_of(ctx, a["username"], a["group"]) else None,
     verify=lambda a, ctx: [check_contains(T(f"Primary group is {a['group']}", f"기본 그룹 = {a['group']}"), ["id", "-gn", a["username"]], a["group"], word=True)],
     guards=lambda a, ctx: policy.account_guards(a["username"], ctx, T("Its primary group changes.", "기본 그룹이 변경됩니다."))

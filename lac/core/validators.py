@@ -18,7 +18,7 @@ PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]{0,127}(:[a-z0-9]+)?$")
 UNIT_RE = re.compile(r"^[A-Za-z0-9@_.:\\-]{1,200}\.(service|socket|timer|target|mount|path)$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,15}$")
 CONN_RE = re.compile(r"^[^\x00-\x1f/]{1,100}$")
-GECOS_RE = re.compile(r"^[^:\n\x00,]{0,100}$")
+GECOS_RE = re.compile(r"^[^:,\x00-\x1f\x7f]{0,100}$")     # no control characters (CR, ESC …) either
 MAPPER_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,64}$")
 SAFE_TEXT_RE = re.compile(r"^[^\x00\n\r]*$")
 

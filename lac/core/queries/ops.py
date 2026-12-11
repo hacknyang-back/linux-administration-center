@@ -55,7 +55,8 @@ def network(ex) -> dict:
             "default_devices": sorted(NET.default_route_devices(ex)), "dns": dns,
             "resolv_conf": "\n".join(l for l in resolv.splitlines() if l and not l.startswith("#")),
             "netplan_files": r.stdout, "manager": "NetworkManager" if devs else "unknown",
-            "nm_running": ex.run(["systemctl", "is-active", "NetworkManager"]).stdout.strip() == "active"}
+            "nm_running": ex.run(["systemctl", "is-active", "NetworkManager"]).stdout.strip() == "active",
+            "hostname": ex.run(["hostname"]).stdout.strip(), "hosts": NET.hosts_entries(ex)}
 
 
 CONN_PROPS = ["connection.id", "connection.uuid", "connection.type", "connection.interface-name", "connection.autoconnect",
@@ -64,7 +65,7 @@ CONN_PROPS = ["connection.id", "connection.uuid", "connection.type", "connection
 
 
 def connection(ex, uuid: str) -> dict:
-    r = ex.run(["nmcli", "-t", "-f", "all", "connection", "show", uuid])
+    r = ex.run(["nmcli", "-t", "connection", "show", uuid])          # default fields: settings + GENERAL + IP4 (runtime); -f all omits IP4
     props = {}
     for line in r.stdout.splitlines():
         k, _, v = line.partition(":")
@@ -80,7 +81,7 @@ def connection(ex, uuid: str) -> dict:
             "mtu": props.get(mtu_prop, "") if mtu_prop else None, "mtu_supported": bool(mtu_prop),
             "state": props.get("GENERAL.STATE", ""), "runtime_addresses": props.get("IP4.ADDRESS_all", []),
             "runtime_gateway": props.get("IP4.GATEWAY", ""), "runtime_dns": props.get("IP4.DNS_all", []),
-            "ipv6_method": props.get("ipv6.method")}
+            "routes": NET.split_routes(props.get("ipv4.routes", "")), "ipv6_method": props.get("ipv6.method")}
 
 
 # ------------------------------------------------------------------ firewall
@@ -141,16 +142,50 @@ def _table_block(nft: str, fam: str, name: str) -> str:
 
 # ------------------------------------------------------------------ processes & ports
 def processes(ex) -> list[dict]:
-    r = ex.run(["ps", "-eo", "pid,ppid,user:32,pcpu,pmem,rss,stat,etimes,comm,args", "--no-headers", "--sort=-pcpu"])
+    r = ex.run(["ps", "-eo", "pid,ppid,user:32,pcpu,pmem,rss,stat,ni,etimes,comm,args", "--no-headers", "--sort=-pcpu"])
     out = []
     for line in r.stdout.splitlines():
-        p = line.split(None, 9)
-        if len(p) < 9:
+        p = line.split(None, 10)
+        if len(p) < 10:
             continue
         out.append({"pid": int(p[0]), "ppid": int(p[1]), "user": p[2], "cpu": float(p[3]), "mem": float(p[4]),
-                    "rss": int(p[5]) * 1024, "stat": p[6], "elapsed": int(p[7]), "comm": p[8],
-                    "args": p[9] if len(p) > 9 else p[8], "kernel": p[9].startswith("[") if len(p) > 9 else False})
+                    "rss": int(p[5]) * 1024, "stat": p[6], "ni": p[7], "elapsed": int(p[8]), "comm": p[9],
+                    "args": p[10] if len(p) > 10 else p[9], "kernel": p[10].startswith("[") if len(p) > 10 else False})
     return out
+
+
+def unit_of_cgroup(text: str) -> str | None:
+    """/proc/PID/cgroup (v2: '0::/system.slice/ssh.service') → the innermost .service/.scope unit."""
+    path = next((ln.split("::", 1)[1] for ln in text.splitlines() if ln.startswith("0::")), "")
+    return next((p for p in reversed(path.split("/")) if p.endswith((".service", ".scope"))), None)
+
+
+def process_detail(ex, pid: int) -> dict:
+    """/proc/PID/{status,cmdline,cgroup,limits} + parent chain and children from one ps listing (like pstree -s / --ppid)."""
+    def rd(name):
+        try:
+            return ex.read_text(f"/proc/{pid}/{name}")
+        except OSError:
+            return ""
+    status = dict((k.strip(), v.strip()) for k, _, v in (ln.partition(":") for ln in rd("status").splitlines()) if k)
+    if not status:
+        return {"pid": pid, "exists": False}
+    rows = {}
+    for ln in ex.run(["ps", "-eo", "pid=,ppid=,user=,comm="]).stdout.splitlines():
+        f = ln.split(None, 3)
+        if len(f) == 4:
+            rows[int(f[0])] = {"pid": int(f[0]), "ppid": int(f[1]), "user": f[2], "comm": f[3]}
+    chain, cur = [], rows.get(pid, {}).get("ppid")
+    while cur and cur in rows and len(chain) < 30:
+        chain.append(rows[cur])
+        cur = rows[cur]["ppid"]
+    keep = ("Name", "State", "PPid", "Uid", "Gid", "Threads", "VmRSS", "VmSize", "voluntary_ctxt_switches", "nonvoluntary_ctxt_switches")
+    limits = [ln for ln in rd("limits").splitlines() if ln.startswith(("Max open files", "Max processes", "Max core file size", "Max cpu time"))]
+    cg = rd("cgroup")
+    return {"pid": pid, "exists": True, "status": {k: status.get(k, "") for k in keep},
+            "cmdline": rd("cmdline").replace("\0", " ").strip(), "unit": unit_of_cgroup(cg),
+            "cgroup": next((ln.split("::", 1)[1] for ln in cg.splitlines() if ln.startswith("0::")), ""),
+            "ancestors": list(reversed(chain)), "children": [r for r in rows.values() if r["ppid"] == pid][:100], "limits": limits}
 
 
 def parse_ss(text: str, with_state: bool = True) -> list[dict]:
@@ -183,6 +218,10 @@ def ports(ex, priv_result=None) -> dict:
 
 
 # ------------------------------------------------------------------ services
+def default_target(ex) -> str:
+    return ex.run(["systemctl", "get-default"]).stdout.strip()
+
+
 def services(ex) -> list[dict]:
     r = ex.run(["systemctl", "list-units", "--type=service", "--all", "--no-legend", "--plain", "--no-pager"])
     units = {}
@@ -269,9 +308,9 @@ def installed_packages(ex) -> list[dict]:
     out = []
     for line in r.stdout.splitlines():
         p = line.split("\t")
-        if len(p) >= 8 and p[3].startswith("ii"):
+        if len(p) >= 8 and p[3][1:2] == "i":          # ii installed, hi installed + held (apt-mark hold)
             out.append({"name": p[0], "version": p[1], "size_kb": int(p[2] or 0), "arch": p[4], "priority": p[5],
-                        "section": p[6], "summary": p[7]})
+                        "section": p[6], "summary": p[7], "held": p[3][:1] == "h"})
     return out
 
 
@@ -298,7 +337,21 @@ def package_detail(ex, name: str) -> dict:
     pol = ex.run(["apt-cache", "policy", "--", name]).stdout
     show = ex.run(["apt-cache", "show", "--no-all-versions", "--", name]).stdout
     files = ex.run(["dpkg", "-L", "--", name])
-    return {"name": name, "policy": pol, "show": show, "files": files.stdout.splitlines()[:400] if files.returncode == 0 else []}
+    inst = files.returncode == 0
+    # dpkg --verify: one line per file whose content/metadata differs from the package (e.g. '??5??????  c /etc/x'; c = conffile)
+    ver = ex.run(["dpkg", "--verify", "--", name]) if inst else None
+    return {"name": name, "policy": pol, "show": show, "files": files.stdout.splitlines()[:400] if inst else [],
+            "held": name in ex.run(["apt-mark", "showhold"]).stdout.split(),
+            "depends": ex.run(["apt-cache", "depends", "--no-recommends", "--no-suggests", "--", name]).stdout,
+            "rdepends": ex.run(["apt-cache", "rdepends", "--installed", "--", name]).stdout if inst else "",
+            "verify": None if ver is None else {"rc": ver.returncode, "lines": [x for x in ver.stdout.splitlines() if x.strip()][:200]}}
+
+
+def package_owner(ex, path: str) -> dict:
+    r = ex.run(["dpkg", "-S", "--", path])
+    owners = [o.strip() for ln in r.stdout.splitlines() if ":" in ln and not ln.startswith("diversion by")
+              for o in ln.split(": ", 1)[0].split(",")]           # 'a, b: /path' when several packages share a directory
+    return {"path": path, "owners": owners, "output": (r.stdout or r.stderr).strip()}
 
 
 # ------------------------------------------------------------------ cron
@@ -374,7 +427,15 @@ def system_cron(ex, lang: str) -> dict:
 
 # ------------------------------------------------------------------ storage
 def storage(ex) -> dict:
+    from ..actions.partition import part_info
     devs = STO.lsblk(ex)
+
+    def add_parts(nodes):          # in place: number and start (bytes) of every partition, for the next-free default
+        for n in nodes:
+            if n.get("type") == "part":
+                n.update(part_info(ex, n.get("name", "")))
+            add_parts(n.get("children") or [])
+    add_parts(devs)
     mounts = _json(ex, ["findmnt", "-J", "-o", "TARGET,SOURCE,FSTYPE,OPTIONS,SIZE,USED,AVAIL,USE%"], {}).get("filesystems", [])
     loops = _json(ex, ["losetup", "-J", "-l"], {}).get("loopdevices", [])
     luks = [d for d in STO._flatten(devs) if d.get("fstype") == "crypto_LUKS"]
@@ -383,4 +444,4 @@ def storage(ex) -> dict:
     mappers = []
     if ex.exists("/dev/mapper"):
         mappers = [e["name"] for e in ex.list_dir("/dev/mapper") if e["name"] != "control"]
-    return {"devices": devs, "mounts": mounts, "loops": loops, "luks": luks, "mappers": mappers}
+    return {"devices": devs, "mounts": mounts, "loops": loops, "luks": luks, "mappers": mappers, "fstab": STO.fstab_entries(ex)}

@@ -45,23 +45,72 @@ def is_under(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def hard_denied(path: str) -> bool:
-    return any(is_under(path, p) for p in HARD_DENY_PATHS)
-
-
-def path_guards(path: str, verb: dict, recursive: bool = False) -> list[Guard]:
-    g: list[Guard] = []
-    if hard_denied(path):
-        g.append(Guard("deny", T(f"{path} is protected by LAC and cannot be changed here.",
-                                 f"{path} 는 LAC가 보호하는 경로라 변경할 수 없습니다.")))
-        return g
+def resolved(path: str, ex=None, follow: bool = True) -> list[str]:
+    """The path the command really touches, resolved on the target machine (as root inside the helper).
+    follow=True: chmod/chown/setfacl/creating files follow a symlink; follow=False: rm/mv act on the link itself,
+    so only the parent directories are resolved. Returns [] when it equals the given path or cannot be resolved."""
+    if ex is None or not hasattr(ex, "realpath"):
+        return []
     norm = os.path.normpath(path)
-    if norm in CRITICAL_PATHS or any(is_under(norm, p) for p in CRITICAL_PATHS if p not in ("/", "/home", "/var", "/opt", "/srv")) \
-            or any(is_under(norm, t) for t in SYSTEM_TREES):
-        g.append(Guard("retype", T(f"{path} is an important system path. {verb['en']} it may break the system.",
-                                   f"{path} 는 중요한 시스템 경로입니다. {verb['ko']} 시스템이 손상될 수 있습니다."),
+    try:
+        if follow:
+            r = ex.realpath(norm)
+        else:
+            parent, name = os.path.split(norm)
+            r = os.path.join(ex.realpath(parent), name) if name else ex.realpath(norm)
+    except Exception:  # noqa: BLE001 — unresolvable: the literal path is still checked
+        return []
+    return [r] if r and os.path.normpath(r) != norm else []
+
+
+def hard_denied(path: str, ex=None, follow: bool = True) -> bool:
+    return any(is_under(p, d) for p in [path, *resolved(path, ex, follow)] for d in HARD_DENY_PATHS)
+
+
+def _system(path: str) -> bool:
+    n = os.path.normpath(path)
+    return (hard_denied(n) or n in CRITICAL_PATHS or any(is_under(n, t) for t in SYSTEM_TREES)
+            or any(is_under(n, c) for c in CRITICAL_PATHS if c not in ("/", "/home", "/var", "/opt", "/srv")))
+
+
+# path-valued parameters that are not kind="path" (a value must still start with '/'); "export" is a path on the NFS server
+PATH_PARAMS = {"mountpoint", "chroot", "home", "root", "war", "image", "target", "dest", "dest_dir", "save_to", "baseline", "source"}
+NO_FOLLOW = {"file.delete", "file.rename"}      # rm / mv act on the link itself
+
+
+def symlink_guards(action, args: dict, ctx) -> list[Guard]:
+    """Every action: a path argument that is a symlink into a protected system tree is refused (the guards of
+    each action compare literal paths; this closes the 'link in /tmp → /etc/shadow' bypass for all of them)."""
+    for p in action.params:
+        if not (p.kind == "path" or p.name in PATH_PARAMS):
+            continue
+        v = args.get(p.name)
+        for x in (v if isinstance(v, list) else [v]):
+            if not isinstance(x, str) or not x.startswith("/"):
+                continue
+            real = resolved(x, getattr(ctx, "executor", None), action.id not in NO_FOLLOW)
+            if real and _system(real[0]) and not _system(x):
+                return [Guard("deny", T(f"{x} is a symbolic link to {real[0]}, a protected system path. Use the real path instead.",
+                                        f"{x} 는 보호된 시스템 경로 {real[0]} 를 가리키는 심볼릭 링크입니다. 실제 경로를 사용하세요."))]
+    return []
+
+
+def path_guards(path: str, verb: dict, recursive: bool = False, ex=None, follow: bool = True) -> list[Guard]:
+    g: list[Guard] = []
+    real = resolved(path, ex, follow)
+    shown = f"{path} (→ {real[0]})" if real else path
+    if hard_denied(path, ex, follow):
+        g.append(Guard("deny", T(f"{shown} is protected by LAC and cannot be changed here.",
+                                 f"{shown} 는 LAC가 보호하는 경로라 변경할 수 없습니다.")))
+        return g
+    norm = next((os.path.normpath(p) for p in [*real, path]
+                 if os.path.normpath(p) in CRITICAL_PATHS or any(is_under(os.path.normpath(p), c) for c in CRITICAL_PATHS if c not in ("/", "/home", "/var", "/opt", "/srv"))
+                 or any(is_under(os.path.normpath(p), t) for t in SYSTEM_TREES)), None)
+    if norm:
+        g.append(Guard("retype", T(f"{shown} is an important system path. {verb['en']} it may break the system.",
+                                   f"{shown} 는 중요한 시스템 경로입니다. {verb['ko']} 시스템이 손상될 수 있습니다."),
                        retype=os.path.basename(norm) or "/"))
-    elif recursive and norm.count("/") <= 2:
+    elif recursive and os.path.normpath(path).count("/") <= 2:
         g.append(Guard("confirm", T(f"Recursive change on a top-level directory ({path}).",
                                     f"상위 디렉터리({path})에 재귀적으로 적용합니다.")))
     return g

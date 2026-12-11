@@ -44,7 +44,7 @@ def main():
     from lac.core import validators as V
     from lac.core.executor import LocalExecutor
     from lac.core.runner import (SecretLeak, assert_no_secret_in_argv, core_version, evaluate_guards,
-                                 execute_steps, run_checks)
+                                 execute_steps, run_checks, run_undo)
 
     try:
         with open(CONF) as f:
@@ -63,7 +63,7 @@ def main():
 
     R.load_all()
     if req.get("op") == "ping":
-        reply({"ok": True, "version": core_version(), "uid": os.getuid(),
+        reply({"ok": True, "version": core_version(open(__file__, "rb").read()), "uid": os.getuid(),
                "actions": sorted(a.id for a in R.REGISTRY.values() if a.helper)})
     if req.get("op") != "run":
         reply({"ok": False, "error": "unknown op"}, 2)
@@ -77,13 +77,13 @@ def main():
     ctx = R.Context(executor=ex, app_user=conf.get("app_user") or caller, lang=lang, in_helper=True)
     try:
         args = action.validate(req.get("args") or {}, ctx)
-        guards = action.guards(args, ctx) if action.guards else []
+        guards = action.all_guards(args, ctx)
         blocking, guards = evaluate_guards(guards, bool(req.get("confirm")), req.get("confirm_text"))
         if blocking:
             msg = "; ".join(R.tr(g.message, lang) for g in guards if g.level in ("deny", "confirm", "retype"))
             reply({"ok": False, "status": "failed" if blocking == "deny" else "confirmation_required", "error": msg}, 4)
         steps = action.plan(args, ctx)
-        if any(not s.argv for s in steps):
+        if any(not s.argv and not getattr(s.api, "lac_managed", False) for s in steps):
             reply({"ok": False, "status": "unsupported", "error": "helper only runs argv steps"}, 3)
         assert_no_secret_in_argv(steps, action.secrets(args))
     except V.ValidationError as e:
@@ -93,8 +93,12 @@ def main():
 
     syslog.openlog("lac-helper", syslog.LOG_PID, syslog.LOG_AUTH)
     syslog.syslog(syslog.LOG_NOTICE, f"caller={caller} action={action.id} args={json.dumps(action.masked(args), ensure_ascii=False)[:500]}")
+    planned_checks = action.verify(args, ctx) if action.verify else []   # built before the change, as the runner does
+    undo_steps = action.undo(args, ctx) if action.undo else []
     results, ok = execute_steps(steps, ex, privileged=True)
-    checks = run_checks(action.verify(args, ctx), ex, lang, privileged_only=True) if (ok and action.verify) else []
+    if not ok and undo_steps:
+        results += run_undo(undo_steps, ex, privileged=True)
+    checks = run_checks(planned_checks, ex, lang, privileged_only=True) if ok else []
     reply({"ok": True, "steps_ok": ok, "steps": [r.to_dict() for r in results],
            "checks": [c.to_dict() for c in checks]})
 

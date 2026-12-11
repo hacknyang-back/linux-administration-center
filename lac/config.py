@@ -13,6 +13,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HELPER_PATH = "/usr/local/libexec/lac/lac-helper"
+_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _default_ansible() -> str:
+    """ansible-core lives in its own venv (./install.sh --with-ansible); a system ansible is the fallback."""
+    p = _ROOT / ".venv-ansible/bin/ansible"
+    return str(p) if p.exists() else "/usr/bin/ansible"
 
 
 @dataclass
@@ -25,6 +32,9 @@ class Settings:
     terminal_idle_minutes: int = 30
     rollback_seconds: int = 60
     app_user: str = field(default_factory=getpass.getuser)
+    ansible_bin: str = field(default_factory=_default_ansible)
+    # extra Host header values accepted (e.g. a Tailscale Serve name, Phase 5); config file only
+    allowed_hosts: list = field(default_factory=list)
 
     @property
     def db_path(self) -> Path:
@@ -46,7 +56,8 @@ def load_settings() -> Settings:
             if k in s.__dataclass_fields__:
                 setattr(s, k, Path(v) if k == "data_dir" else v)
     env_map = {"LAC_HOST": "host", "LAC_PORT": "port", "LAC_DATA_DIR": "data_dir",
-               "LAC_HELPER": "helper_path", "LAC_ROLLBACK_SECONDS": "rollback_seconds"}
+               "LAC_HELPER": "helper_path", "LAC_ROLLBACK_SECONDS": "rollback_seconds",
+               "LAC_ANSIBLE": "ansible_bin"}
     for env, attr in env_map.items():
         if env in os.environ:
             val = os.environ[env]

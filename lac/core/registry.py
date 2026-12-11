@@ -143,10 +143,18 @@ class Action:
     readonly: bool = False
     # Network/firewall: computed BEFORE the change, returns (action_id, args) that restores the old state.
     rollback: Callable[[dict, Context], tuple[str, dict] | None] | None = None
+    # Phase 4: plan for a registered remote server (Ansible module steps via remote.ansible_step). None = local only.
+    remote: Callable[[dict, Context], list[Step]] | None = None
+    # steps that put things back when a step of the plan failed (built before the change; same path: local/helper/Ansible)
+    undo: Callable[[dict, Context], list[Step]] | None = None
 
     def __post_init__(self):
         if self.helper is None:
             self.helper = bool(self.privileged)
+
+    def all_guards(self, args: dict, ctx: Context) -> list[Guard]:
+        from . import policy      # policy imports this module
+        return policy.symlink_guards(self, args, ctx) + (self.guards(args, ctx) if self.guards else [])
 
     def needs_privilege(self, args: dict, ctx: Context) -> bool:
         if callable(self.privileged):
@@ -205,7 +213,7 @@ class Action:
         return {"id": self.id, "area": self.area, "title": tr(self.title, lang),
                 "summary": tr(self.summary, lang), "risk": self.risk,
                 "privileged": self.privileged if isinstance(self.privileged, bool) else "auto",
-                "helper": self.helper, "commands": self.commands, "readonly": self.readonly,
+                "helper": self.helper, "commands": self.commands, "readonly": self.readonly, "remote": self.remote is not None,
                 "params": [p.to_schema(lang) for p in self.params]}
 
 

@@ -75,3 +75,20 @@ def test_admin_recovery_revokes_old_login_and_sessions(client):
     assert not client.get("/api/session").json()["authenticated"]
     assert not store.check_password("admin", "Test-Password-1")
     assert store.check_password("recovered", "Example-test-only")
+
+
+def test_tailscale_host_allowed_only_when_configured_and_secure_cookie(tmp_data):
+    import json
+    from lac.config import load_settings
+    from lac.web.app import create_app
+    (tmp_data / "config.json").write_text(json.dumps({"allowed_hosts": ["node.tailnet-x.ts.net"]}))
+    s = load_settings()
+    s.helper_path = "/nonexistent/lac-helper"
+    c = TestClient(create_app(s), base_url="https://node.tailnet-x.ts.net")
+    for host, code in (("node.tailnet-x.ts.net", 200), ("127.0.0.1:8000", 200), ("other.tailnet-x.ts.net", 421), ("evil.example", 421)):
+        assert c.get("/api/session", headers={"Host": host}).status_code == code, host
+    r = c.post("/api/setup", json={"username": "admin", "password": "Test-Password-1"}, headers={"X-Forwarded-Proto": "https"})
+    assert r.status_code == 200 and "secure" in r.headers["set-cookie"].lower()
+    c2 = TestClient(create_app(s), base_url="http://127.0.0.1:8000")
+    r = c2.post("/api/login", json={"username": "admin", "password": "Test-Password-1"})
+    assert r.status_code == 200 and "secure" not in r.headers["set-cookie"].lower()     # plain http://127.0.0.1 keeps working

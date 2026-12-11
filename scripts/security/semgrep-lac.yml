@@ -1,0 +1,67 @@
+# LAC-specific Semgrep rules (Security Assurance area 01). Run: scripts/security/run_sast.sh
+rules:
+  - id: lac-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "shell=True is forbidden in LAC (CLAUDE.md): build argv lists."
+    pattern-either:
+      - pattern: subprocess.$F(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+  - id: lac-dangerous-eval
+    languages: [python]
+    severity: ERROR
+    message: "eval/exec/pickle/yaml.load on data is a code-execution risk."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load(...)
+      - pattern: marshal.loads(...)
+  - id: lac-route-direct-io
+    languages: [python]
+    severity: WARNING
+    message: "Routes must not call subprocess/open() directly; use lac.core.queries / executor / runner."
+    paths: {include: ["lac/web/app.py"]}
+    pattern-either:
+      - pattern: subprocess.$F(...)
+      - pattern: open(...)
+  - id: lac-sql-fstring
+    languages: [python]
+    severity: WARNING
+    message: "SQL text built with an f-string/format/concat: make sure only fixed identifiers are interpolated."
+    pattern-either:
+      - pattern: $C.execute(f"...", ...)
+      - pattern: $C.execute("..." + $X, ...)
+      - pattern: $C.execute("...".format(...), ...)
+  - id: lac-js-html-sink
+    languages: [javascript]
+    severity: ERROR
+    message: "Raw HTML sink: user/system data must go through h()/textContent, never innerHTML."
+    pattern-either:
+      - pattern: $E.innerHTML = $X
+      - pattern: $E.outerHTML = $X
+      - pattern: $E.insertAdjacentHTML(...)
+      - pattern: document.write(...)
+      - pattern: new Function(...)
+      - pattern: eval(...)
+  - id: lac-js-href-javascript
+    languages: [javascript]
+    severity: WARNING
+    message: "Setting href/src from data can allow javascript: URLs."
+    pattern-either:
+      - pattern: $E.href = $X
+      - pattern: $E.src = $X
+  - id: lac-tempfile-mktemp
+    languages: [python]
+    severity: ERROR
+    message: "tempfile.mktemp is race-prone; use mkstemp/TemporaryDirectory."
+    pattern: tempfile.mktemp(...)
+  - id: lac-chmod-world-writable
+    languages: [python]
+    severity: WARNING
+    message: "World-writable mode."
+    pattern-either:
+      - pattern: os.chmod($P, 0o777)
+      - pattern: os.chmod($P, 0o666)
